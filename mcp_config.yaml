@@ -1,0 +1,78 @@
+# =============================================================================
+# MCP Server Governance Configuration
+# =============================================================================
+#
+# Controls what the MCP server allows through its governance engine.
+# Loaded by app/mcp/governance.py at startup.
+#
+# Three enforcement layers (defense in depth):
+#   1. DB-Level: ai_readonly Postgres role (SELECT-only, read-only transactions, 30s timeout)
+#   2. Application-Level: sqlglot AST parsing (table allowlist, write detection)
+#   3. Cost-Level: EXPLAIN estimate (approval threshold for expensive queries)
+# =============================================================================
+
+governance:
+  # ── Table Allowlist ──────────────────────────────────────────────────────
+  # Only these tables can be queried. sqlglot AST parser extracts ALL table
+  # references (including inside CTEs, subqueries, and aliased references)
+  # and checks each against this list.
+  allowed_tables:
+    - claims
+    - providers
+    - patients
+    - diagnoses
+    - procedures
+    - payments
+    - claim_line_items
+
+  # ── Row Limits ──────────────────────────────────────────────────────────
+  # Maximum rows returned per query. If the query doesn't have a LIMIT clause,
+  # the governance engine wraps it: SELECT * FROM (...) sub LIMIT max_rows
+  max_rows: 1000
+
+  # ── Query Timeout ───────────────────────────────────────────────────────
+  # Also enforced at DB role level (statement_timeout = 30s), but the
+  # application layer adds its own timeout for early cancellation.
+  query_timeout_seconds: 30
+
+  # ── Cost Threshold ──────────────────────────────────────────────────────
+  # EXPLAIN (without ANALYZE) estimated total cost. Above this threshold,
+  # the query requires human approval via the LangGraph interrupt() node.
+  # This is based on the Postgres planner's cost estimate, not JOIN counting.
+  cost_threshold: 50000.0
+
+  # ── PII Column Masking ─────────────────────────────────────────────────
+  # These columns are masked in query results. Better than just requiring
+  # approval — data never leaves the system unmasked.
+  pii_columns:
+    patients.date_of_birth: mask_year_only     # 1985-03-15 → 1985-01-01
+    patients.zip_code: mask_last_3             # 90210 → 902XX
+    patients.first_name: hash_or_initial       # "John" → "J."
+    patients.last_name: hash_or_initial        # "Smith" → "S."
+
+# ── Transport Configuration ──────────────────────────────────────────────────
+
+transport:
+  # stdio: for local development and Claude Desktop integration
+  stdio:
+    enabled: true
+
+  # Streamable HTTP: for production deployment (ECS, remote clients)
+  # Supersedes SSE (legacy MCP transport)
+  streamable_http:
+    enabled: true
+    port: 8080
+    path: /mcp
+    auth:
+      type: jwt           # Reuse existing JWT from FastAPI auth
+      # Clients pass: Authorization: Bearer <jwt_token>
+      # stdio transport: no auth needed (local process)
+
+# ── Audit Configuration ──────────────────────────────────────────────────────
+
+audit:
+  # Every MCP tool call is logged to the audit_events table in assistant_meta
+  enabled: true
+  log_query_text: true     # Log the SQL text (disable for extra privacy)
+  log_results: false       # Don't log result data (too large, privacy risk)
+  log_governance_flags: true  # Log which governance rules were triggered

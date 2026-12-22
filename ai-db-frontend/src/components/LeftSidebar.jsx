@@ -4,28 +4,40 @@ import Settings from "./Settings";
 
 const QUERY_TEMPLATES = [
   {
-    name: "Monthly Revenue",
-    question: "Show the total rent payment amount collected in each month of 2025 to see the monthly trend",
-    category: "Finance",
+    name: "Data Overview",
+    question: "Show the count of records grouped by status or category for the main table",
+    category: "Overview",
+    icon: "📊"
+  },
+  {
+    name: "Recent Activity",
+    question: "Show the 10 most recent records with all columns ordered by the latest date",
+    category: "Analysis",
+    icon: "🕐"
+  },
+  {
+    name: "Top Records",
+    question: "What are the top 10 records with the highest numeric value or amount?",
+    category: "Analytics",
+    icon: "🏆"
+  },
+  {
+    name: "Monthly Trend",
+    question: "Show the monthly count or total grouped by month for this year",
+    category: "Trends",
     icon: "📈"
   },
   {
-    name: "Occupancy Analysis",
-    question: "Show the count of properties by property type (Men, Women, Co-Living) to see their proportion",
-    category: "Operations",
-    icon: "🏠"
+    name: "Summary Statistics",
+    question: "Show minimum, maximum, average, and total for the main numeric columns",
+    category: "Statistics",
+    icon: "🔢"
   },
   {
-    name: "Expense Breakdown",
-    question: "what is the totel expences in each catagery? show amounts",
-    category: "Finance",
-    icon: "💰"
-  },
-  {
-    name: "Maintenance Summary",
-    question: "Show the count of maintenance requests in each status (Open, Resolved, In Progress, Closed)",
-    category: "Maintenance",
-    icon: "⚠️"
+    name: "Null Check",
+    question: "Which records have missing or null values in important columns?",
+    category: "Quality",
+    icon: "🔍"
   }
 ];
 

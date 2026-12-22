@@ -1,21 +1,89 @@
 import sqlite3
 import os
 import logging
+import base64
 
 logger = logging.getLogger(__name__)
 
+# ── Fernet-based password encryption ─────────────────────────────────────────
+# The encryption key is derived from the JWT secret using PBKDF2 so no extra
+# secret needs to be managed. The salt is fixed (non-random) intentionally —
+# this is a deterministic KDF, not password hashing. The goal is symmetric
+# encryption at rest, not one-way storage.
+def _get_fernet():
+    """Returns a Fernet instance keyed from the JWT secret."""
+    try:
+        from cryptography.fernet import Fernet
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+        from app.core.config import settings
+
+        kdf = PBKDF2HMAC(
+            algorithm=hashes.SHA256(),
+            length=32,
+            salt=b"ai-db-assistant-dbpw-v1",
+            iterations=100_000,
+        )
+        key = base64.urlsafe_b64encode(kdf.derive(settings.jwt_secret.encode()))
+        return Fernet(key)
+    except Exception as exc:
+        logger.warning(f"Fernet setup failed ({exc}); password encryption unavailable.")
+        return None
+
+
+def _encrypt_db_password(password: str) -> str:
+    """Encrypts a database password. Returns the raw value if encryption is unavailable."""
+    fernet = _get_fernet()
+    if fernet is None:
+        return password
+    return fernet.encrypt(password.encode()).decode()
+
+
+def _decrypt_db_password(value: str) -> str:
+    """Decrypts a database password. Falls back to returning the raw value
+    if decryption fails (backward compat for pre-encryption plaintext values)."""
+    fernet = _get_fernet()
+    if fernet is None:
+        return value
+    try:
+        return fernet.decrypt(value.encode()).decode()
+    except Exception:
+        # Value was stored as plaintext before this feature was added
+        return value
+
+
 # Locate metadata DB in root workspace folder
-DB_PATH = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "assistant_metadata.db"))
+DB_PATH = os.environ.get(
+    "METADATA_DB_PATH",
+    os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "assistant_metadata.db")),
+)
 
 def get_metadata_connection():
-    """Returns a connection to the local SQLite metadata database."""
+    """Returns a connection to the configured metadata DB (SQLite default or PostgreSQL)."""
+    from app.db.pg_adapter import get_metadata_backend, open_postgres_metadata_connection
+
+    if get_metadata_backend() == "postgres":
+        return open_postgres_metadata_connection()
+
     conn = sqlite3.connect(DB_PATH)
     # Enable dict-like Row access
     conn.row_factory = sqlite3.Row
     return conn
 
+
 def init_metadata_db():
-    """Initializes the SQLite database schema if not already present."""
+    """Initializes the metadata database schema idempotently for SQLite or PostgreSQL."""
+    from app.db.pg_adapter import apply_pg_schema, get_metadata_backend
+
+    if get_metadata_backend() == "postgres":
+        logger.info("Initializing PostgreSQL metadata DB schema from scripts/init_reconciliation_pg.sql")
+        conn = get_metadata_connection()
+        try:
+            apply_pg_schema(conn)
+        finally:
+            conn.close()
+        return
+
     logger.info(f"Initializing metadata DB at {DB_PATH}")
     conn = get_metadata_connection()
     cur = conn.cursor()
@@ -128,6 +196,20 @@ def init_metadata_db():
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
+
+        # 6d. Create sql_memory table for SHA256 fingerprinted few-shot SQL recall
+        cur.execute("""
+            CREATE TABLE IF NOT EXISTS sql_memory (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                schema_hash TEXT NOT NULL,
+                question TEXT NOT NULL,
+                generated_sql TEXT NOT NULL,
+                execution_time_ms INTEGER DEFAULT 0,
+                confidence_score REAL DEFAULT 1.0,
+                success INTEGER DEFAULT 1,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
         conn.commit()
 
         # 7. Dynamically alter tables to add user_id column
@@ -184,6 +266,10 @@ def init_metadata_db():
                     logger.warning(f"Operational error adding {col} to query_logs: {op_err}")
             except Exception as alter_err:
                 logger.warning(f"Error altering query_logs table for {col}: {alter_err}")
+
+        # 10. Initialize healthcare claims-to-remittance dataset & reconciliation tables
+        from app.db.reconciliation_db import init_reconciliation_tables
+        init_reconciliation_tables(conn)
 
     except Exception as e:
         logger.exception(f"Failed to initialize metadata DB: {e}")
@@ -244,12 +330,12 @@ def save_user_connection(user_id: int, db_type: str, host: str, port: str, datab
                 UPDATE user_connections
                 SET db_type=?, host=?, port=?, database=?, username=?, password=?, updated_at=CURRENT_TIMESTAMP
                 WHERE user_id=?
-            """, (db_type, host, port, database, username, password, user_id))
+            """, (db_type, host, port, database, username, _encrypt_db_password(password), user_id))
         else:
             cur.execute("""
                 INSERT INTO user_connections (user_id, db_type, host, port, database, username, password)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
-            """, (user_id, db_type, host, port, database, username, password))
+            """, (user_id, db_type, host, port, database, username, _encrypt_db_password(password)))
         conn.commit()
     except Exception as e:
         logger.error(f"Failed to save user connection for user {user_id}: {e}")
@@ -276,7 +362,7 @@ def get_user_connection(user_id: int):
                 "port": row["port"],
                 "database": row["database"],
                 "username": row["username"],
-                "password": row["password"]
+                "password": _decrypt_db_password(row["password"]),
             }
         return None
     except Exception as e:
@@ -456,6 +542,48 @@ def clear_expired_cache(ttl_seconds: int):
         cur.close()
         conn.close()
 
-# DB initialization is called explicitly during application lifespan to avoid circular imports
+def save_sql_memory(schema_hash: str, question: str, generated_sql: str, execution_time_ms: int = 0, confidence_score: float = 1.0):
+    """Saves a successfully executed question and validated SQL into SQLite SQL memory tagged by schema_hash."""
+    conn = get_metadata_connection()
+    cur = conn.cursor()
+    try:
+        cur.execute("""
+            INSERT INTO sql_memory (schema_hash, question, generated_sql, execution_time_ms, confidence_score)
+            VALUES (?, ?, ?, ?, ?)
+        """, (schema_hash, question, generated_sql, execution_time_ms, confidence_score))
+        conn.commit()
+    except Exception as e:
+        logger.error(f"Failed to save SQL memory: {e}")
+    finally:
+        cur.close()
+        conn.close()
+
+def get_sql_memory_examples(schema_hash: str, limit: int = 3):
+    """Retrieves top historical question-SQL examples matching a schema hash."""
+    conn = get_metadata_connection()
+    cur = conn.cursor()
+    try:
+        cur.execute("""
+            SELECT question, generated_sql, confidence_score, created_at
+            FROM sql_memory
+            WHERE schema_hash = ? AND success = 1
+            ORDER BY created_at DESC LIMIT ?
+        """, (schema_hash, limit))
+        rows = cur.fetchall()
+        return [
+            {
+                "question": row["question"],
+                "generated_sql": row["generated_sql"],
+                "confidence_score": row["confidence_score"]
+            }
+            for row in rows
+        ]
+    except Exception as e:
+        logger.error(f"Failed to fetch SQL memory examples: {e}")
+        return []
+    finally:
+        cur.close()
+        conn.close()
+
 
 

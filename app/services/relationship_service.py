@@ -8,9 +8,9 @@ def get_relationships():
     db_type = get_db_type()
     conn = get_connection()
     cur = conn.cursor()
+    rows = []
 
     try:
-
         if db_type == "oracle":
             cur.execute("""
                 SELECT
@@ -29,6 +29,7 @@ def get_relationships():
                 WHERE c.constraint_type = 'R'
                 ORDER BY a.table_name
             """)
+            rows = cur.fetchall()
 
         elif db_type == "mysql":
             cur.execute("""
@@ -42,6 +43,17 @@ def get_relationships():
                   AND REFERENCED_TABLE_NAME IS NOT NULL
                 ORDER BY TABLE_NAME
             """)
+            rows = cur.fetchall()
+
+        elif db_type == "sqlite":
+            cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
+            tables = [r[0] for r in cur.fetchall()]
+            rows = []
+            for tbl in tables:
+                cur.execute(f"PRAGMA foreign_key_list('{tbl}')")
+                for fk in cur.fetchall():
+                    # fk structure: (id, seq, target_table, source_col, target_col, ...)
+                    rows.append((tbl, fk[3], fk[2], fk[4]))
 
         else:
             cur.execute("""
@@ -61,12 +73,21 @@ def get_relationships():
                   AND tc.table_schema = 'public'
                 ORDER BY tc.table_name
             """)
+            rows = cur.fetchall()
 
-        rows = cur.fetchall()
-
+    except Exception:
+        rows = []
     finally:
-        cur.close()
-        conn.close()
+        if cur:
+            try:
+                cur.close()
+            except Exception:
+                pass
+        if conn:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
     if not rows:
         # Fallback: logical relationship auto-discovery based on column naming conventions
@@ -79,7 +100,6 @@ def get_relationships():
     current_table = None
 
     for source_table, source_column, target_table, target_column in rows:
-
         if source_table != current_table:
             result += f"\n{source_table}:\n"
             current_table = source_table
@@ -99,17 +119,18 @@ def _discover_logical_relationships():
     conn = None
     cur = None
     cols_data = []
-    
+
     try:
         conn = get_connection()
         cur = conn.cursor()
-        
+
         if db_type == "oracle":
             cur.execute("""
                 SELECT table_name, column_name 
                 FROM user_tab_columns 
                 ORDER BY table_name
             """)
+            cols_data = cur.fetchall()
         elif db_type == "mysql":
             cur.execute("""
                 SELECT table_name, column_name 
@@ -117,6 +138,15 @@ def _discover_logical_relationships():
                 WHERE table_schema = DATABASE() 
                 ORDER BY table_name
             """)
+            cols_data = cur.fetchall()
+        elif db_type == "sqlite":
+            cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
+            tables = [r[0] for r in cur.fetchall()]
+            cols_data = []
+            for tbl in tables:
+                cur.execute(f"PRAGMA table_info('{tbl}')")
+                for col in cur.fetchall():
+                    cols_data.append((tbl, col[1]))
         else:
             cur.execute("""
                 SELECT table_name, column_name 
@@ -124,8 +154,8 @@ def _discover_logical_relationships():
                 WHERE table_schema = 'public' 
                 ORDER BY table_name
             """)
-            
-        cols_data = cur.fetchall()
+            cols_data = cur.fetchall()
+
     except Exception:
         return ""
     finally:
@@ -139,10 +169,10 @@ def _discover_logical_relationships():
                 conn.close()
             except Exception:
                 pass
-                
+
     if not cols_data:
         return ""
-        
+
     # Group columns by table
     tables_cols = {}
     for table, col in cols_data:
@@ -152,14 +182,14 @@ def _discover_logical_relationships():
         if t_low not in tables_cols:
             tables_cols[t_low] = []
         tables_cols[t_low].append(col.lower())
-        
+
     relations = {}
-    
+
     for tbl, cols in tables_cols.items():
         for col in cols:
             if col.endswith("_id") and col != "id":
                 target_base = col[:-3]  # e.g., "room" from "room_id"
-                
+
                 # Look for matching table name (singular or plural, e.g., room, rooms, owner, owners)
                 possible_targets = [target_base, f"{target_base}s", f"{target_base}es"]
                 for pt in possible_targets:
@@ -171,12 +201,12 @@ def _discover_logical_relationships():
                                 relations[tbl] = []
                             relations[tbl].append(f"  {col} -> {pt}.{target_col}")
                             break
-                            
+
     if not relations:
         return ""
-        
+
     result = ""
     for tbl, links in sorted(relations.items()):
         result += f"\n{tbl}:\n" + "\n".join(links) + "\n"
-        
+
     return result.strip()

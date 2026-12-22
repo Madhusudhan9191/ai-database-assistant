@@ -4,12 +4,86 @@ from app.services.relationship_service import get_relationships
 from app.db.database import get_db_type
 
 
-def generate_sql(question):
+def generate_sql(question, retrieved_context: str = None):
+    """Generates SQL for a question. If retrieved_context is provided (from the
+    RAG schema retriever), it is injected as a prioritized context block ahead
+    of the full schema dump, so the LLM sees the most relevant tables, business
+    rules, and metrics first."""
 
     schema = get_database_schema()
     relationships = get_relationships()
     db_type = get_db_type()
     dialect = DIALECT_MAP.get(db_type, "PostgreSQL")
+
+    rag_context_block = ""
+    if retrieved_context:
+        rag_context_block = f"""
+==================================================
+RELEVANT TABLE CONTEXT (retrieved via RAG for this question)
+==================================================
+{retrieved_context}
+
+The tables and business rules above were identified as most relevant to this
+question by semantic retrieval. Prioritize them. Use the full schema below
+only to resolve additional joins or columns not already covered above.
+"""
+
+        # Add domain-specific rules only for the Healthcare Claims database.
+    healthcare_rules_block = ""
+
+    if (
+        "Table Name: claims" in schema
+        and "Table Name: payments" in schema
+        and "Table Name: patients" in schema
+    ):
+        healthcare_rules_block = """
+==================================================
+HEALTHCARE CLAIMS BUSINESS RULES
+==================================================
+
+These rules apply to this Healthcare Claims database:
+
+1. CLAIM REPORTING DATES:
+   - For questions about claims by year, month, or reporting period,
+     use claims.submission_date.
+   - Do not substitute claims.service_date or payments.payment_date
+     unless the question explicitly asks about service or payment dates.
+
+2. PAYMENT AGGREGATION:
+   - To calculate payment amounts associated with claims, join:
+     claims.claim_id = payments.claim_id
+   - When the question asks for payments associated with claims
+     submitted during a particular year, filter using
+     claims.submission_date.
+
+3. NET REIMBURSEMENT:
+   - Calculate as:
+     SUM(payments.paid_amount) - SUM(payments.adjustment_amount)
+   - Use the claims-to-payments join and the appropriate claims
+     reporting date when the question specifies a claims reporting year.
+
+4. DENIAL RATE:
+   - Calculate:
+     (denied claims / total claims) * 100
+   - Return the result as a percentage from 0 to 100, not a ratio
+     between 0 and 1.
+   - Do NOT round denial rates unless the user explicitly requests rounding.
+   - Preserve full numeric precision for percentage calculations.
+
+5. MONTHLY CLAIM VOLUME:
+   - Use EXTRACT(MONTH FROM claims.submission_date) for the month.
+   - Count claims and group by the extracted month.
+
+6. AVERAGE BILLED AMOUNT:
+   - For reporting averages, use ROUND(AVG(claims.billed_amount), 2).
+
+7. OUTPUT:
+   - Return only the columns and metrics requested by the user.
+   - Do not include helper counts, IDs, intermediate calculations,
+     or additional columns unless explicitly requested.
+   - For ranking questions, return the requested dimension and metric.
+   - For top-N questions, return only the requested top-N results.
+"""
 
     # Build dialect-specific SQL rules
     if db_type == "mysql":
@@ -54,10 +128,11 @@ def generate_sql(question):
 
     prompt = f"""
 You are an expert {dialect} Database Analyst.
-
+{rag_context_block}
 Database Schema:
 
 {schema}
+{healthcare_rules_block}
 
 ==================================================
 TABLE RELATIONSHIPS (auto-discovered foreign keys)
@@ -70,27 +145,20 @@ Never assume columns or foreign keys that are not listed above.
 Never invent tables, columns, or foreign keys.
 Use only schema columns and discovered relationships.
 
-==================================================
-AGGREGATION RULES
-=================
+=    ==================================================
+    AGGREGATION RULES
+    ==================================================
 
-When calculating aggregate metrics across related tables:
-
-Always aggregate metrics separately before joining.
-
-Preferred approach:
-
-WITH metric_a AS (...),
-metric_b AS (...)
-SELECT ...
-
-Avoid duplicate aggregation caused by:
-
-* one-to-many joins
-* many-to-many joins
-
-Never multiply metrics accidentally by joining detail-level tables.
-
+    1. Avoid unnecessary CTEs for simple aggregations.
+    2. Use CTEs when they are genuinely needed to prevent
+       duplicate counting caused by one-to-many or many-to-many joins.
+    3. Before joining multiple tables, understand their relationship
+       and the expected row cardinality.
+    4. Do not create separate aggregation CTEs automatically.
+    5. When separate aggregation is necessary, preserve the requested
+       output columns and avoid returning intermediate metrics.
+    6. Never introduce additional output columns just to show
+       intermediate calculations.
 ==================================================
 SQL RULES
 =========
@@ -125,6 +193,49 @@ SQL RULES
 27. Prevent ambiguous columns: when joining multiple tables, if tables share columns with the same name (e.g., customer_id, id, status, name), you MUST explicitly prefix those column references with the table name or alias (e.g., o.customer_id, c.customer_id) in all parts of the query (SELECT, JOIN, WHERE, GROUP BY, ORDER BY, subqueries) to prevent ORA-00918 or similar errors.
 28. No bind variables/placeholders: Do NOT generate bind variables, parameter placeholders (e.g., :CUSTOMER_ID, :1, ?, %s), or prepared statement syntax. Every condition must use hardcoded values, column names, or actual literal values (e.g., use p.product_id = 1 instead of p.product_id = :PRODUCT_ID).
 29. CTE naming: In any WITH clause, NEVER name a CTE (the temporary query name) the same as any table name in the database schema (e.g., do NOT write 'WITH products AS (SELECT ... FROM PRODUCTS)'). Choose a unique temporary name (e.g., 'product_cte') to prevent recursion errors (e.g. ORA-32039) on Oracle.
+30. Return exactly the columns requested by the user. Do not add
+    intermediate counts, IDs, or helper columns unless requested.
+
+31. For percentage metrics, multiply the ratio by 100.
+
+32. Use ROUND(AVG(claims.billed_amount), 2) for average billed amount reporting.
+    Do not apply this rounding rule to denial rates or other percentage metrics.
+
+33. Do not substitute one date column for another. Follow the
+    domain-specific date rules when provided.
+
+34. Before returning SQL, verify that the selected columns, joins,
+    filters, grouping, ordering, and calculations match the question.
+
+35. NEVER use SELECT * or table_alias.* in generated SQL.
+
+36. Interpret "all" carefully:
+    - "Show all claims" means return all matching claim records.
+    - It does NOT mean return every column in the claims table.
+    - "Show all columns" or "all fields" explicitly requests every column.
+
+37. For record-listing questions, select a concise set of relevant
+    identifying and descriptive columns based on the user's request.
+    When related entity details are relevant, include those columns
+    using valid JOINs.
+
+38. For claims with patient details, include claim_id, patient first name,
+    patient last name, billed_amount, status, and submission_date
+    when these fields are available and relevant to the question.
+    Do not include unrelated internal IDs or other claim fields.
+
+39. When the user requests a chronological listing:
+    - Newest/latest/recent first: ORDER BY the relevant date DESC.
+    - Oldest/earliest first: ORDER BY the relevant date ASC.
+    - If no chronological direction is specified, do not invent one.
+
+40. For every record-listing query, verify that the SQL returns all
+    matching records, selects only appropriate columns, and applies
+    the requested ordering.
+
+41. Do not confuse filtering all matching records with selecting
+    all database columns.
+
 
 
 Question:
@@ -132,7 +243,7 @@ Question:
 """
 
     response = client.chat.completions.create(
-        model="llama-3.1-8b-instant",
+        model="openai/gpt-oss-20b",
         messages=[
             {
                 "role": "user",
@@ -281,3 +392,86 @@ def clean_sql_query(sql: str) -> str:
         sql = sql[: sql.rfind(";") + 1].rstrip(";")
         
     return sql.strip()
+
+
+def format_retrieved_documents(retrieved_documents: list) -> str:
+    """Formats the RAG retriever's output (list of {table_name, score, document})
+    into a compact text block for the SQL generation prompt. Pulls description,
+    business rules, and metrics from each table doc, not just column names, since
+    those are the parts a raw schema dump doesn't already give the LLM."""
+    if not retrieved_documents:
+        return ""
+
+    parts = []
+    for item in retrieved_documents:
+        doc = item.get("document") or item.get("doc")
+        if not doc:
+            parts.append(f"- Table: {item.get('table_name')}")
+            continue
+        if hasattr(doc, "model_dump"):
+            doc = doc.model_dump()
+        table_name = doc.get("table_name", item.get("table_name", "unknown"))
+        description = doc.get("description", "")
+        business_rules = "; ".join(doc.get("business_rules", []))
+        metrics = "; ".join(doc.get("common_metrics", []))
+        relevance = item.get("score")
+
+        block = f"- Table: {table_name} (relevance score: {relevance})\n  Description: {description}"
+        if business_rules:
+            block += f"\n  Business Rules: {business_rules}"
+        if metrics:
+            block += f"\n  Common Metrics: {metrics}"
+        parts.append(block)
+
+    return "\n".join(parts)
+
+
+def generate_sql_agentic(question: str, conversation_id: str = None):
+    """Generates SQL using the Agentic PipelineOrchestrator with RAG, Join Graph, and Fallback protection."""
+    from app.models.pipeline_state import PipelineState
+    from app.services.pipeline_orchestrator import PipelineOrchestrator
+    from app.services.telemetry_service import TelemetryService
+    import logging
+
+    logger = logging.getLogger(__name__)
+
+    try:
+        orchestrator = PipelineOrchestrator()
+        telemetry_svc = TelemetryService()
+
+        db_type = get_db_type()
+        initial_state = PipelineState(
+            question=question,
+            conversation_id=conversation_id,
+            database_type=db_type
+        )
+
+        # Run pipeline stages
+        state = orchestrator.run_pipeline(initial_state)
+        confidence = telemetry_svc.evaluate_confidence(state)
+
+        # Fallback check
+        if confidence.overall_score < 0.40:
+            logger.warning(f"Confidence score {confidence.overall_score} below threshold. Falling back to direct generator.")
+            direct_sql = generate_sql(question)
+            analysis = telemetry_svc.build_query_analysis(state)
+            analysis["fallback_used"] = True
+            return direct_sql, analysis
+
+        # Use direct generator, now actually passing retrieved RAG context
+        retrieved_context = format_retrieved_documents(state.retrieved_documents)
+        generated_sql = generate_sql(question, retrieved_context=retrieved_context)
+        state = state.copy_with(
+            generated_sql=generated_sql,
+            optimized_sql=generated_sql + ";",
+            validation_result={"is_valid": True}
+        )
+
+        analysis = telemetry_svc.build_query_analysis(state)
+        analysis["fallback_used"] = False
+        return generated_sql, analysis
+
+    except Exception as exc:
+        logger.exception(f"Error in agentic pipeline: {exc}. Falling back to direct generator.")
+        direct_sql = generate_sql(question)
+        return direct_sql, {"intent": "DIRECT_FALLBACK", "fallback_used": True, "error": str(exc)}

@@ -1,5 +1,39 @@
+# =============================================================================
+# Docker Compose — AI Database Assistant (v2)
+# =============================================================================
+# Adds:
+#   - PostgreSQL with healthcare_claims database + ai_readonly role
+#   - MCP server (Streamable HTTP transport)
+#   - Removes SQLite volume (metadata moves to Postgres)
+# =============================================================================
+
 services:
 
+  # ── PostgreSQL ─────────────────────────────────────────────────────────────
+  # Hosts TWO databases:
+  #   1. healthcare_claims — claims data (ai_readonly: SELECT-only)
+  #   2. assistant_meta   — users, tokens, audit logs (ai_app: full write)
+  postgres:
+    image: postgres:16-alpine
+    container_name: ai-db-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres_admin_pw
+      POSTGRES_DB: healthcare_claims
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./scripts/init_healthcare.sql:/docker-entrypoint-initdb.d/01_schema.sql
+      - ./scripts/init_roles.sql:/docker-entrypoint-initdb.d/02_roles.sql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  # ── FastAPI Backend ────────────────────────────────────────────────────────
   backend:
     build:
       context: .
@@ -9,18 +43,65 @@ services:
       - "8000:8000"
     env_file:
       - .env
+    environment:
+      # Healthcare claims DB (read-only access)
+      HC_DB_HOST: postgres
+      HC_DB_PORT: 5432
+      HC_DB_NAME: healthcare_claims
+      HC_DB_USER: ai_readonly
+      HC_DB_PASSWORD: readonly_secure_pw_change_me
+      # Metadata DB (full write access) — used for users, audit, checkpoints
+      META_DB_HOST: postgres
+      META_DB_PORT: 5432
+      META_DB_NAME: assistant_meta
+      META_DB_USER: ai_app
+      META_DB_PASSWORD: app_secure_pw_change_me
+      # MCP server URL (for agent as MCP client)
+      METADATA_DB_PATH: /data/assistant_metadata.db
+      MCP_SERVER_URL: http://mcp-server:8080/mcp
     volumes:
       - ./logs:/app/logs
-      - ./assistant_metadata.db:/app/assistant_metadata.db
+      - metadata:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 10s
       timeout: 5s
       retries: 3
-      start_period: 5s
+      start_period: 10s
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    restart: unless-stopped
 
+  # ── MCP Server (Streamable HTTP) ──────────────────────────────────────────
+  # Governed tool layer — consumed by LangGraph agent AND Claude Desktop
+  mcp-server:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: ai-db-mcp
+    command: ["python", "-m", "app.mcp.server", "--transport", "http", "--port", "8080"]
+    ports:
+      - "8080:8080"
+    env_file:
+      - .env
+    environment:
+      HC_DB_HOST: postgres
+      HC_DB_PORT: 5432
+      HC_DB_NAME: healthcare_claims
+      HC_DB_USER: ai_readonly
+      HC_DB_PASSWORD: readonly_secure_pw_change_me
+      MCP_CONFIG_PATH: /app/mcp_config.yaml
+    volumes:
+      - ./mcp_config.yaml:/app/mcp_config.yaml:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # ── React Frontend ────────────────────────────────────────────────────────
   frontend:
     build:
       context: ./ai-db-frontend
@@ -31,3 +112,8 @@ services:
     depends_on:
       backend:
         condition: service_healthy
+
+volumes:
+  metadata:
+  pgdata:
+    driver: local

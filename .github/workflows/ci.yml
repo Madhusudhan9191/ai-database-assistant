@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  backend-tests-and-eval:
+    runs-on: ubuntu-latest
+    env:
+      GROQ_API_KEY: ci-dummy-groq-key
+      JWT_SECRET: ci-test-jwt-secret-not-for-production
+      ENVIRONMENT: test
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install Python dependencies
+        run: pip install -r requirements.txt
+
+      - name: Run full reconciliation & isolation test suite
+        run: >
+          python -m unittest
+          tests.test_isolation_ci
+          tests.test_datasets_preview
+          tests.test_datasets_import
+          tests.test_profile_and_clean
+          tests.test_reconciliation_engine
+          tests.test_pg_migration
+          tests.test_run_qa_and_eval
+          -v
+
+      - name: Run deterministic reconciliation evaluation harness
+        run: python -m eval.recon_eval
+
+  frontend-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: ai-db-frontend/package-lock.json
+
+      - name: Install dependencies and build
+        run: npm --prefix ai-db-frontend ci && npm --prefix ai-db-frontend run build

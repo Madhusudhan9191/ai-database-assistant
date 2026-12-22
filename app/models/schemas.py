@@ -26,6 +26,9 @@ class QueryResponse(BaseModel):
     # Sprint 3: Plain-English query explanation
     explanation: Optional[str] = None
 
+    # Agentic RAG Platform: Query Analysis payload
+    query_analysis: Optional[dict] = None
+
 
 class BulkDeleteRequest(BaseModel):
     ids: list[int]

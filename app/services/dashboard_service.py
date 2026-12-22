@@ -8,19 +8,20 @@ from app.db.metadata_db import get_schema_dashboard, save_schema_dashboard
 logger = logging.getLogger(__name__)
 
 DEFAULT_DASHBOARD_CONFIG = {
-    "kpis": {
-        "total_revenue": "SELECT 0.0 AS total_revenue",
-        "occupancy_rate": "SELECT 0.0 AS occupancy_rate",
-        "active_tenants": "SELECT 0 AS active_tenants",
-        "open_issues": "SELECT 0 AS open_issues"
-    },
-    "charts": {
-        "monthly_trend": "SELECT '' AS month, 0.0 AS revenue WHERE 1=0",
-        "category_expenses": "SELECT '' AS category, 0.0 AS expenses WHERE 1=0",
-        "property_occupancy": "SELECT '' AS property_name, 0.0 AS occupancy_rate WHERE 1=0",
-        "maintenance_priorities": "SELECT '' AS priority, 0 AS requests WHERE 1=0"
-    }
+    "kpis": [
+        {"title": "Total Accounts", "sql": "SELECT COUNT(*) AS val FROM accounts", "icon": "💳", "format": "number"},
+        {"title": "Total Transactions", "sql": "SELECT COUNT(*) AS val FROM transactions", "icon": "📊", "format": "number"},
+        {"title": "Total Alerts", "sql": "SELECT COUNT(*) AS val FROM alerts", "icon": "⚠️", "format": "number"},
+        {"title": "Fraud Volume ($)", "sql": "SELECT ROUND(SUM(tx_amount), 2) AS val FROM transactions WHERE is_fraud = 'True'", "icon": "🛡️", "format": "currency"}
+    ],
+    "charts": [
+        {"title": "Transactions by Type", "sql": "SELECT tx_type AS name, COUNT(*) AS value FROM transactions GROUP BY tx_type LIMIT 10", "chart_type": "bar"},
+        {"title": "Alert Types Distribution", "sql": "SELECT alert_type AS name, COUNT(*) AS value FROM alerts GROUP BY alert_type LIMIT 10", "chart_type": "pie"},
+        {"title": "Fraud vs Normal Transactions", "sql": "SELECT is_fraud AS name, COUNT(*) AS value FROM transactions GROUP BY is_fraud", "chart_type": "pie"},
+        {"title": "Top Sender Accounts by Activity", "sql": "SELECT CAST(sender_account_id AS TEXT) AS name, COUNT(*) AS value FROM transactions GROUP BY sender_account_id ORDER BY value DESC LIMIT 5", "chart_type": "bar"}
+    ]
 }
+
 
 def get_dynamic_dashboard_queries(schema_hash: str) -> dict:
     """
@@ -31,7 +32,9 @@ def get_dynamic_dashboard_queries(schema_hash: str) -> dict:
     cached_config = get_schema_dashboard(schema_hash)
     if cached_config:
         try:
-            return json.loads(cached_config)
+            parsed = json.loads(cached_config)
+            if "kpis" in parsed and "charts" in parsed and isinstance(parsed["kpis"], list) and isinstance(parsed["charts"], list):
+                return parsed
         except Exception as e:
             logger.error(f"Failed to parse cached dashboard config: {e}")
 
@@ -42,52 +45,34 @@ def get_dynamic_dashboard_queries(schema_hash: str) -> dict:
 
     prompt = f"""
 You are an expert {dialect} Database Analyst.
-Your task is to analyze the database schema below and generate the exact SQL queries needed to build a business intelligence dashboard.
+Your task is to analyze the database schema below and generate the exact SQL queries needed to build a custom business intelligence dashboard tailored specifically to this database.
 
-Here is the Database Schema:
+Database Schema:
 {schema_desc}
 
-The dashboard requires exactly 4 KPI queries and 4 Chart queries.
-You must map this database schema to these KPIs and Charts. Find the most relevant tables and columns (e.g., if it's a sales DB, total_revenue is total sales sum, occupancy_rate could be orders per customer ratio or similar, active_tenants could be total active customers count, open_issues could be pending orders count, etc. If it's a completely different domain, map the concepts to the closest logical aggregates, or count tables).
+Analyze the schema carefully and identify the main entity tables, transaction/event logs, status/categories, and numeric metrics.
 
-You MUST return a JSON object with exactly the structure below, containing executable, single {dialect} SELECT queries.
-Do NOT use markdown code fences in the JSON.
-Do NOT explain anything.
-Do NOT include SQL comments.
+Generate a JSON object with:
+1. "kpis": An array of exactly 4 KPI card objects. Each KPI object must have:
+   - "title": A concise 2-4 word title appropriate for this database (e.g. "Total Accounts", "Total Sales", "Pending Orders", "Fraud Alerts")
+   - "sql": A valid, single {dialect} SELECT query that returns a single numeric value aliased as "val" (e.g. "SELECT COUNT(*) AS val FROM ...", "SELECT SUM(amount) AS val FROM ...")
+   - "icon": An emoji symbol relevant to the title (e.g. "💳", "📊", "⚠️", "💰", "👥", "🛍️")
+   - "format": One of "number", "currency", or "percentage"
 
-Required JSON Structure:
-{{
-  "kpis": {{
-    "total_revenue": "SELECT <sum/count/value> AS total_revenue ...",
-    "occupancy_rate": "SELECT <percentage/rate/ratio> AS occupancy_rate ...",
-    "active_tenants": "SELECT <count> AS active_tenants ...",
-    "open_issues": "SELECT <count> AS open_issues ..."
-  }},
-  "charts": {{
-    "monthly_trend": "SELECT <month_name/date> AS month, <numeric_value> AS revenue GROUP BY ... ORDER BY ...",
-    "category_expenses": "SELECT <category_name/type> AS category, <numeric_value> AS expenses GROUP BY ... ORDER BY ... DESC",
-    "property_occupancy": "SELECT <name/attribute> AS property_name, <percentage/rate> AS occupancy_rate GROUP BY ...",
-    "maintenance_priorities": "SELECT <status/priority> AS priority, <count> AS requests GROUP BY ... ORDER BY ... DESC"
-  }}
-}}
+2. "charts": An array of exactly 4 Chart objects. Each Chart object must have:
+   - "title": A descriptive title for the chart (e.g. "Transactions by Type", "Monthly Revenue Trend")
+   - "sql": A valid, single {dialect} SELECT query returning two columns aliased as "name" (grouping label/date) and "value" (numeric measure), aggregated with GROUP BY.
+   - "chart_type": One of "bar", "pie", "area", "line"
 
-Ensure that:
-1. Column aliases in SELECT statements match exactly the target keys:
-   - total_revenue
-   - occupancy_rate
-   - active_tenants
-   - open_issues
-   - month, revenue
-   - category, expenses
-   - property_name, occupancy_rate
-   - priority, requests
-2. If the schema does not have logical tables to support some of these charts/KPIs, write fallback queries that query existing tables or count rows, but always return the correct column structure.
-3. Every query must be a valid, executable {dialect} query. Do NOT use TIMESTAMPDIFF on PostgreSQL. Use LIMIT for top rows on PostgreSQL/MySQL, or FETCH FIRST for Oracle.
+Rules:
+1. Return ONLY valid JSON with keys "kpis" and "charts".
+2. Queries must use exact table names and column names from the schema.
+3. Every SQL query must be executable on {dialect}. Do NOT use markdown code fences.
 """
 
     try:
         response = client.chat.completions.create(
-            model="llama-3.1-8b-instant",
+            model="openai/gpt-oss-20b",
             response_format={"type": "json_object"},
             messages=[
                 {
@@ -97,32 +82,25 @@ Ensure that:
             ],
             temperature=0.1
         )
-        
+
         config_text = response.choices[0].message.content.strip()
         config_dict = json.loads(config_text)
-        
-        # Verify structure keys
-        if "kpis" in config_dict and "charts" in config_dict:
-            kpis = config_dict["kpis"]
-            charts = config_dict["charts"]
-            
-            # Verify sub-keys
-            required_kpis = ["total_revenue", "occupancy_rate", "active_tenants", "open_issues"]
-            required_charts = ["monthly_trend", "category_expenses", "property_occupancy", "maintenance_priorities"]
-            
-            if all(k in kpis for k in required_kpis) and all(c in charts for c in required_charts):
-                # Clean up queries (strip markdown / trailing semicolons if LLM added them)
-                for k in required_kpis:
-                    kpis[k] = kpis[k].strip().replace("```sql", "").replace("```", "").rstrip(";")
-                for c in required_charts:
-                    charts[c] = charts[c].strip().replace("```sql", "").replace("```", "").rstrip(";")
-                
-                # Save to cache
-                save_schema_dashboard(schema_hash, json.dumps(config_dict))
-                return config_dict
+
+        if "kpis" in config_dict and "charts" in config_dict and isinstance(config_dict["kpis"], list) and isinstance(config_dict["charts"], list):
+            # Clean up SQL formatting in all generated queries
+            for kpi in config_dict["kpis"]:
+                if "sql" in kpi:
+                    kpi["sql"] = kpi["sql"].strip().replace("```sql", "").replace("```", "").rstrip(";")
+            for chart in config_dict["charts"]:
+                if "sql" in chart:
+                    chart["sql"] = chart["sql"].strip().replace("```sql", "").replace("```", "").rstrip(";")
+
+            # Save to cache
+            save_schema_dashboard(schema_hash, json.dumps(config_dict))
+            return config_dict
 
         logger.warning("Dynamic dashboard generation returned invalid JSON structure. Using fallback.")
     except Exception as e:
         logger.error(f"Failed to generate dynamic dashboard queries: {e}")
-        
+
     return DEFAULT_DASHBOARD_CONFIG

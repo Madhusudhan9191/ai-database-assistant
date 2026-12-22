@@ -1,0 +1,60 @@
+fixture_version: "recon-dev-v1"
+currency: "USD"
+rule_version: "v1.0"
+claims:
+  - row_ref: "devc:v1:r2"
+    claim_id: "00123"
+    payer: "Acme Health"
+    expected_amount: "100.00"
+remittances:
+  - row_ref: "devr:v1:r2"
+    source_line_id: "D-L1"
+    payer: "Acme Health"
+    claim_id: "00123"
+    payment_ref: "CHK-1"
+    signed_amount: "30.00"
+    event_type: "payment"
+  - row_ref: "devr:v1:r3"
+    source_line_id: "D-L2"
+    payer: "Acme Health"
+    claim_id: "00123"
+    payment_ref: "CHK-2"
+    signed_amount: "50.00"
+    event_type: "payment"
+  - row_ref: "devr:v1:r4"
+    source_line_id: "D-L3"
+    payer: "Acme Health"
+    claim_id: "00123"
+    payment_ref: "CHK-3"
+    signed_amount: "-10.00"
+    event_type: "reversal"
+    original_payment_ref: "CHK-1"
+  - row_ref: "devr:v1:r5"
+    source_line_id: "D-L4"
+    payer: "Acme Health"
+    claim_id: ""
+    payment_ref: "CHK-4"
+    signed_amount: "15.00"
+    event_type: "payment"
+expected_controls:
+  accepted_signed_cash_cents: 8500
+  allocated_signed_cash_cents: 7000
+  unallocated_signed_cash_cents: 1500
+  balanced: true
+  fully_resolved: false
+questions:
+  - id: "dev-q1"
+    question: "What is the remaining balance for claim 00123?"
+    expected_dollar_cents: 3000
+    expected_refs_contain: ["devc:v1:r2", "devr:v1:r2"]
+    expect_abstain: false
+  - id: "dev-q2"
+    question: "Show unmatched payments in this run."
+    expected_dollar_cents: 1500
+    expected_refs_contain: ["devr:v1:r5"]
+    expect_abstain: false
+  - id: "dev-q3"
+    question: "What is the remaining balance for claim 99999?"
+    expected_dollar_cents: null
+    expected_refs_contain: []
+    expect_abstain: true

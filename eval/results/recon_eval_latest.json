@@ -1,0 +1,48 @@
+{
+  "generated_at_utc": "2026-12-19T11:26:05.831986+00:00",
+  "mode": "deterministic_offline (no live LLM calls)",
+  "release_thresholds": {
+    "financial_invariants_pass_rate": 1.0,
+    "qa_dollar_accuracy": 1.0,
+    "qa_source_ref_rate": 1.0,
+    "qa_abstention_accuracy": 1.0,
+    "post_correction_update_pass": 1.0
+  },
+  "heldout_thresholds_passed": true,
+  "dev": {
+    "fixture_version": "recon-dev-v1",
+    "rule_version": "v1.0",
+    "mode": "deterministic_offline",
+    "sample_counts": {
+      "claims": 1,
+      "remittances": 4,
+      "questions": 3
+    },
+    "metrics": {
+      "financial_invariants_pass_rate": 1.0,
+      "qa_dollar_accuracy": 1.0,
+      "qa_source_ref_rate": 1.0,
+      "qa_abstention_accuracy": 1.0,
+      "post_correction_update_pass": null
+    },
+    "failures": []
+  },
+  "heldout": {
+    "fixture_version": "recon-heldout-v1",
+    "rule_version": "v1.0",
+    "mode": "deterministic_offline",
+    "sample_counts": {
+      "claims": 2,
+      "remittances": 4,
+      "questions": 4
+    },
+    "metrics": {
+      "financial_invariants_pass_rate": 1.0,
+      "qa_dollar_accuracy": 1.0,
+      "qa_source_ref_rate": 1.0,
+      "qa_abstention_accuracy": 1.0,
+      "post_correction_update_pass": 1.0
+    },
+    "failures": []
+  }
+}

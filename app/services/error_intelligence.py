@@ -181,6 +181,12 @@ def _get_table_columns(table_name):
                 """,
                 (table_name.upper(),),
             )
+        elif db_type == "sqlite":
+            cur.execute(f"PRAGMA table_info('{table_name}')")
+            cols = [row[1] for row in cur.fetchall()]
+            cur.close()
+            conn.close()
+            return cols
         else:
             return []
 
@@ -232,6 +238,12 @@ def _get_all_tables():
                 FROM user_tables
                 ORDER BY table_name
             """)
+        elif db_type == "sqlite":
+            cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+            tables = [row[0] for row in cur.fetchall()]
+            cur.close()
+            conn.close()
+            return tables
         else:
             return []
 

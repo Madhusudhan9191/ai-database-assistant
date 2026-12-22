@@ -74,6 +74,8 @@ def get_schema(current_user: dict = Depends(get_current_user)):
             WHERE table_schema = DATABASE()
             ORDER BY table_name
         """)
+    elif db_type == "sqlite":
+        cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
     else:
         cur.execute("""
             SELECT table_name
@@ -95,41 +97,50 @@ def get_schema(current_user: dict = Depends(get_current_user)):
 @router.get("/table-columns/{table_name}")
 def get_table_columns(table_name: str, current_user: dict = Depends(get_current_user)):
     _check_connection_active()
+    table_name = _validate_identifier(table_name)
 
     db_type = get_db_type()
     conn = get_connection()
     cur = conn.cursor()
 
-    if db_type == "oracle":
-        cur.execute("""
-            SELECT column_name
-            FROM user_tab_columns
-            WHERE table_name = :1
-            ORDER BY column_id
-        """, (table_name.upper(),))
-    elif db_type == "mysql":
-        cur.execute("""
-            SELECT column_name
-            FROM information_schema.columns
-            WHERE table_schema = DATABASE()
-              AND table_name = %s
-            ORDER BY ordinal_position
-        """, (table_name,))
-    else:
-        cur.execute("""
-            SELECT column_name
-            FROM information_schema.columns
-            WHERE table_name = %s
-            ORDER BY ordinal_position
-        """, (table_name,))
+    try:
+        if db_type == "oracle":
+            cur.execute("""
+                SELECT column_name
+                FROM user_tab_columns
+                WHERE table_name = :1
+                ORDER BY column_id
+            """, (table_name.upper(),))
+        elif db_type == "mysql":
+            cur.execute("""
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_schema = DATABASE()
+                  AND table_name = %s
+                ORDER BY ordinal_position
+            """, (table_name,))
+        elif db_type == "sqlite":
+            cur.execute(f"PRAGMA table_info('{table_name}')")
+            columns = [row[1] for row in cur.fetchall()]
+            return {
+                "table": table_name,
+                "columns": columns
+            }
+        else:
+            cur.execute("""
+                SELECT column_name
+                FROM information_schema.columns
+                WHERE table_name = %s
+                ORDER BY ordinal_position
+            """, (table_name,))
 
-    columns = [
-        row[0]
-        for row in cur.fetchall()
-    ]
-
-    cur.close()
-    conn.close()
+        columns = [
+            row[0]
+            for row in cur.fetchall()
+        ]
+    finally:
+        cur.close()
+        conn.close()
 
     return {
         "table": table_name,
@@ -142,34 +153,42 @@ def get_table_data(table_name: str, current_user: dict = Depends(get_current_use
     _check_connection_active()
 
     db_type = get_db_type()
+    quoted = _quote_identifier(table_name, db_type)
     conn = get_connection()
     cur = conn.cursor()
 
-    quoted = _quote_identifier(table_name, db_type)
+    try:
+        if db_type == "sqlite":
+            cur.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name = ?",
+                (table_name,),
+            )
+            if not cur.fetchone():
+                raise HTTPException(status_code=404, detail="Table not found")
 
-    if db_type == "oracle":
-        cur.execute(
-            f"SELECT * FROM {quoted} FETCH FIRST 15 ROWS ONLY"
-        )
-    else:
-        cur.execute(
-            f"SELECT * FROM {quoted} LIMIT 15"
-        )
+        if db_type == "oracle":
+            cur.execute(
+                f"SELECT * FROM {quoted} FETCH FIRST 15 ROWS ONLY"
+            )
+        else:
+            cur.execute(
+                f"SELECT * FROM {quoted} LIMIT 15"
+            )
 
-    columns = [
-        desc[0]
-        for desc in cur.description
-    ]
+        columns = [
+            desc[0]
+            for desc in cur.description
+        ]
 
-    rows = cur.fetchall()
+        rows = cur.fetchall()
 
-    data = [
-        dict(zip(columns, row))
-        for row in rows
-    ]
-
-    cur.close()
-    conn.close()
+        data = [
+            dict(zip(columns, row))
+            for row in rows
+        ]
+    finally:
+        cur.close()
+        conn.close()
 
     return {
         "table": table_name,
@@ -198,6 +217,8 @@ def get_table_counts(current_user: dict = Depends(get_current_user)):
             WHERE table_schema = DATABASE()
             ORDER BY table_name
         """)
+    elif db_type == "sqlite":
+        cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
     else:
         cur.execute("""
             SELECT table_name

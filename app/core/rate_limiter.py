@@ -80,3 +80,4 @@ def reset_failed_logins(username: str):
 # Initialize limiters
 login_limiter = InMemoryRateLimiter(requests_per_minute=10) # 10 requests per minute
 ask_limiter = InMemoryRateLimiter(requests_per_minute=30)  # 30 requests per minute
+voice_limiter = InMemoryRateLimiter(requests_per_minute=20)  # 20 requests per minute (STT/TTS calls cost money)

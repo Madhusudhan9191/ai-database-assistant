@@ -7,6 +7,13 @@ COPY package*.json ./
 RUN npm install
 
 COPY . .
+
+# Vite bakes VITE_* env vars in at build time, not runtime -- so the backend
+# URL must be known before this build step. Passed via --build-arg from the
+# deployment script, after the backend Container App is already provisioned.
+ARG VITE_API_URL=http://localhost:8000
+ENV VITE_API_URL=$VITE_API_URL
+
 RUN npm run build
 
 # Stage 2: Serve production assets via Nginx

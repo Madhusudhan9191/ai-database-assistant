@@ -1,28 +1,30 @@
+import re
+import threading
 from app.db.database import get_connection, get_db_type
 from app.db.connection_store import active_connection
 
-_schema_cache = None
-_schema_cache_key = None
+_schema_cache_map: dict = {}
+_schema_cache_lock = threading.Lock()
+_SAFE_IDENT_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_$.]*$")
 
 
 def get_database_schema():
-    """Generates a schema description including table names, columns, 
+    """Generates a schema description including table names, columns,
     data types, and up to 3 distinct sample values for text columns.
-    Results are cached in memory and reset when connection parameters change."""
+    Results are cached per connection key with thread safety."""
 
-    global _schema_cache, _schema_cache_key
-
-    # Build connection key to detect switches
+    # Build connection key to isolate distinct sources
     current_key = (
         active_connection.get("db_type"),
         active_connection.get("host"),
         active_connection.get("port"),
         active_connection.get("database"),
-        active_connection.get("username")
+        active_connection.get("username"),
     )
 
-    if _schema_cache is not None and _schema_cache_key == current_key:
-        return _schema_cache
+    with _schema_cache_lock:
+        if current_key in _schema_cache_map:
+            return _schema_cache_map[current_key]
 
     # Cache miss - retrieve schema from database
     db_type = get_db_type()
@@ -42,6 +44,7 @@ def get_database_schema():
                 FROM user_tab_columns
                 ORDER BY table_name, column_id
             """)
+            rows = cur.fetchall()
         elif db_type == "mysql":
             cur.execute("""
                 SELECT table_name,
@@ -51,6 +54,17 @@ def get_database_schema():
                 WHERE table_schema = DATABASE()
                 ORDER BY table_name, ordinal_position
             """)
+            rows = cur.fetchall()
+        elif db_type == "sqlite":
+            cur.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
+            tables = [r[0] for r in cur.fetchall()]
+            rows = []
+            for tbl in tables:
+                if not _SAFE_IDENT_RE.match(tbl):
+                    continue
+                cur.execute(f'PRAGMA table_info("{tbl}")')
+                for col in cur.fetchall():
+                    rows.append((tbl, col[1], col[2] or "TEXT"))
         else:
             cur.execute("""
                 SELECT table_name,
@@ -60,8 +74,8 @@ def get_database_schema():
                 WHERE table_schema = 'public'
                 ORDER BY table_name, ordinal_position
             """)
+            rows = cur.fetchall()
 
-        rows = cur.fetchall()
     except Exception:
         # Fallback if query fails
         rows = []
@@ -139,10 +153,12 @@ def get_database_schema():
             except Exception:
                 pass
 
-    # Save to cache
-    _schema_cache = schema
-    _schema_cache_key = current_key
-    
+    # Save to cache (bounded to avoid unbounded memory growth)
+    with _schema_cache_lock:
+        if len(_schema_cache_map) >= 64:
+            _schema_cache_map.pop(next(iter(_schema_cache_map)))
+        _schema_cache_map[current_key] = schema
+
     return schema
 
 

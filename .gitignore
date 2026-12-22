@@ -8,3 +8,4 @@ test_ai.py
 .coverage
 logs/
 *.db
+private_data/

@@ -78,6 +78,7 @@ services:
   # ── MCP Server (Streamable HTTP) ──────────────────────────────────────────
   # Governed tool layer — consumed by LangGraph agent AND Claude Desktop
   mcp-server:
+    profiles: ["mcp"]
     build:
       context: .
       dockerfile: backend/Dockerfile

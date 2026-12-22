@@ -26,7 +26,7 @@ psycopg[binary]            # Psycopg 3 — required by checkpoint-postgres
 psycopg-pool               # Async connection pool for checkpointer
 
 # ── MCP Server ──────────────────────────────────────────────────────────────
-mcp[cli]                   # Model Context Protocol SDK (stdio + Streamable HTTP)
+mcp[cli]<2                 # Model Context Protocol SDK v1 (server.py uses @server.list_tools)
 httpx                      # MCP client HTTP transport + general HTTP
 
 # ── SQL & Governance ───────────────────────────────────────────────────────

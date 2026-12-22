@@ -8,4 +8,6 @@ test_ai.py
 .coverage
 logs/
 *.db
+*.bak
 private_data/
+claude_desktop_config.json

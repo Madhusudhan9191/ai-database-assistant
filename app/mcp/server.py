@@ -430,12 +430,43 @@ async def run_stdio():
 
 
 async def run_http(port: int = 8080):
-    """Run the MCP server with Streamable HTTP transport."""
-    from mcp.server.streamable_http import StreamableHTTPServer
+    """Run the MCP server with Streamable HTTP transport (mcp 1.x SDK)."""
+    import contextlib
+    import uvicorn
+    from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+    from starlette.applications import Starlette
+    from starlette.responses import JSONResponse
+    from starlette.routing import Mount, Route
 
-    http_server = StreamableHTTPServer(server, port=port, path="/mcp")
-    logger.info(f"MCP Streamable HTTP server starting on port {port}")
-    await http_server.run()
+    session_manager = StreamableHTTPSessionManager(
+        app=server,
+        event_store=None,
+        stateless=True,
+    )
+
+    async def handle_streamable_http(scope, receive, send) -> None:
+        await session_manager.handle_request(scope, receive, send)
+
+    async def health(request):
+        return JSONResponse({"status": "ok", "service": "mcp-server"})
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_app: Starlette):
+        async with session_manager.run():
+            logger.info(f"MCP Streamable HTTP server listening on port {port} (/mcp, /health)")
+            yield
+
+    starlette_app = Starlette(
+        debug=False,
+        routes=[
+            Route("/health", health, methods=["GET"]),
+            Mount("/mcp", app=handle_streamable_http),
+        ],
+        lifespan=lifespan,
+    )
+    config = uvicorn.Config(starlette_app, host="0.0.0.0", port=port, log_level="info")
+    uvicorn_server = uvicorn.Server(config)
+    await uvicorn_server.serve()
 
 
 def main():

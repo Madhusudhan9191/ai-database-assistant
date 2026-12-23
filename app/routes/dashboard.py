@@ -26,18 +26,8 @@ def get_dashboard_summary(current_user: dict = Depends(get_current_user)):
         # Check connection first
         if not active_connection.get("host"):
             return {
-                "kpis": {
-                    "total_revenue": 0.0,
-                    "occupancy_rate": 0.0,
-                    "active_tenants": 0,
-                    "open_issues": 0
-                },
-                "charts": {
-                    "monthly_trend": {"chart_type": "area", "data": []},
-                    "category_expenses": {"chart_type": "bar", "data": []},
-                    "property_occupancy": {"chart_type": "bar", "data": []},
-                    "maintenance_priorities": {"chart_type": "pie", "data": []}
-                },
+                "kpis": [],
+                "charts": [],
                 "saved_reports": [],
                 "last_updated": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             }
@@ -55,122 +45,54 @@ def get_dashboard_summary(current_user: dict = Depends(get_current_user)):
         # Fetch KPIs and charts using dynamic queries mapped to schema
         dashboard_config = get_dynamic_dashboard_queries(schema_hash)
 
-        # 1. Fetch KPIs
-        # Total Revenue
-        try:
-            rev_res = execute_query(dashboard_config["kpis"]["total_revenue"])
-            val = rev_res[0]["total_revenue"] if rev_res and "total_revenue" in rev_res[0] else next(iter(rev_res[0].values())) if rev_res else 0.0
-            total_revenue = float(val) if val is not None else 0.0
-        except Exception as e:
-            logger.warning(f"Error fetching total revenue: {e}")
-            total_revenue = 0.0
+        # 1. Fetch Dynamic KPIs
+        kpi_results = []
+        raw_kpis = dashboard_config.get("kpis", [])
+        if isinstance(raw_kpis, list):
+            for item in raw_kpis:
+                title = item.get("title", "Metric")
+                sql = item.get("sql", "")
+                icon = item.get("icon", "📊")
+                fmt = item.get("format", "number")
+                val = 0
+                try:
+                    if sql:
+                        validate_sql(sql)
+                        res = execute_query(sql)
+                        if res and len(res) > 0:
+                            row = res[0]
+                            val = row.get("val") if "val" in row else next(iter(row.values())) if row else 0
+                except Exception as e:
+                    logger.warning(f"Failed to execute KPI query '{title}': {e}")
+                    val = 0
 
-        # Occupancy Rate
-        try:
-            occ_res = execute_query(dashboard_config["kpis"]["occupancy_rate"])
-            val = occ_res[0]["occupancy_rate"] if occ_res and "occupancy_rate" in occ_res[0] else next(iter(occ_res[0].values())) if occ_res else 0.0
-            occupancy_rate = float(val) if val is not None else 0.0
-        except Exception as e:
-            logger.warning(f"Error fetching occupancy rate: {e}")
-            occupancy_rate = 0.0
-
-        # Active Tenants
-        try:
-            ten_res = execute_query(dashboard_config["kpis"]["active_tenants"])
-            val = ten_res[0]["active_tenants"] if ten_res and "active_tenants" in ten_res[0] else next(iter(ten_res[0].values())) if ten_res else 0
-            active_tenants = int(val) if val is not None else 0
-        except Exception as e:
-            logger.warning(f"Error fetching active tenants: {e}")
-            active_tenants = 0
-
-        # Open Issues
-        try:
-            issue_res = execute_query(dashboard_config["kpis"]["open_issues"])
-            val = issue_res[0]["open_issues"] if issue_res and "open_issues" in issue_res[0] else next(iter(issue_res[0].values())) if issue_res else 0
-            open_issues = int(val) if val is not None else 0
-        except Exception as e:
-            logger.warning(f"Error fetching open issues: {e}")
-            open_issues = 0
-
-        kpis = {
-            "total_revenue": total_revenue,
-            "occupancy_rate": occupancy_rate,
-            "active_tenants": active_tenants,
-            "open_issues": open_issues
-        }
-
-        # 2. Fetch Charts Data
-        charts = {}
-
-        # Monthly Trend Chart (Area/Line)
-        try:
-            monthly_res = execute_query(dashboard_config["charts"]["monthly_trend"])
-            monthly_chart_data = []
-            for row in monthly_res:
-                m_val = row.get("month") if "month" in row else next(iter(row.values())) if row else ""
-                r_val = row.get("revenue") if "revenue" in row else list(row.values())[1] if len(row) > 1 else 0.0
-                monthly_chart_data.append({
-                    "month": str(m_val) if m_val is not None else "",
-                    "revenue": float(r_val) if r_val is not None else 0.0
+                kpi_results.append({
+                    "title": title,
+                    "value": val,
+                    "icon": icon,
+                    "format": fmt
                 })
-            charts["monthly_trend"] = {
-                "chart_type": "area",
-                "data": monthly_chart_data
-            }
-        except Exception as e:
-            logger.warning(f"Error creating monthly trend chart: {e}")
-            charts["monthly_trend"] = {"chart_type": "area", "data": []}
 
-        # Category Expenses Chart (Bar)
-        try:
-            expense_res = execute_query(dashboard_config["charts"]["category_expenses"])
-            charts["category_expenses"] = {
-                "chart_type": "bar",
-                "data": [
-                    {
-                        "category": str(row.get("category") if "category" in row else next(iter(row.values())) if row else ""),
-                        "expenses": float(row.get("expenses") if "expenses" in row else list(row.values())[1] if len(row) > 1 else 0.0)
-                    }
-                    for row in expense_res
-                ]
-            }
-        except Exception as e:
-            logger.warning(f"Error creating category expenses chart: {e}")
-            charts["category_expenses"] = {"chart_type": "bar", "data": []}
+        # 2. Fetch Dynamic Charts
+        chart_results = []
+        raw_charts = dashboard_config.get("charts", [])
+        if isinstance(raw_charts, list):
+            for item in raw_charts:
+                title = item.get("title", "Analytics Chart")
+                sql = item.get("sql", "")
+                ctype = item.get("chart_type", "bar")
+                chart_obj = {"title": title, "chart_type": ctype, "data": []}
+                try:
+                    if sql:
+                        validate_sql(sql)
+                        res = execute_query(sql)
+                        formatted = generate_chart_data(res, ctype)
+                        chart_obj["data"] = formatted.get("data", [])
+                        chart_obj["chart_type"] = formatted.get("chart_type", ctype)
+                except Exception as e:
+                    logger.warning(f"Failed to execute Chart query '{title}': {e}")
 
-        # Property Occupancy Comparison (Bar)
-        try:
-            prop_res = execute_query(dashboard_config["charts"]["property_occupancy"])
-            charts["property_occupancy"] = {
-                "chart_type": "bar",
-                "data": [
-                    {
-                        "property_name": str(row.get("property_name") if "property_name" in row else next(iter(row.values())) if row else ""),
-                        "occupancy_rate": float(row.get("occupancy_rate") if "occupancy_rate" in row else list(row.values())[1] if len(row) > 1 else 0.0)
-                    }
-                    for row in prop_res
-                ]
-            }
-        except Exception as e:
-            logger.warning(f"Error creating property occupancy chart: {e}")
-            charts["property_occupancy"] = {"chart_type": "bar", "data": []}
-
-        # Maintenance Priorities Chart (Pie)
-        try:
-            maint_res = execute_query(dashboard_config["charts"]["maintenance_priorities"])
-            charts["maintenance_priorities"] = {
-                "chart_type": "pie",
-                "data": [
-                    {
-                        "priority": str(row.get("priority") if "priority" in row else next(iter(row.values())) if row else ""),
-                        "requests": int(row.get("requests") if "requests" in row else list(row.values())[1] if len(row) > 1 else 0)
-                    }
-                    for row in maint_res
-                ]
-            }
-        except Exception as e:
-            logger.warning(f"Error creating maintenance priorities chart: {e}")
-            charts["maintenance_priorities"] = {"chart_type": "pie", "data": []}
+                chart_results.append(chart_obj)
 
         # 3. Retrieve and Execute Compatible Saved Reports (Cap at 10)
         saved_reports_out = []
@@ -231,8 +153,8 @@ def get_dashboard_summary(current_user: dict = Depends(get_current_user)):
             logger.exception("Failed to fetch saved reports for dashboard")
 
         return {
-            "kpis": kpis,
-            "charts": charts,
+            "kpis": kpi_results,
+            "charts": chart_results,
             "saved_reports": saved_reports_out,
             "last_updated": datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         }

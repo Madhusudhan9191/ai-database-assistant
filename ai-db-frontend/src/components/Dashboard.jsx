@@ -81,20 +81,28 @@ function Dashboard({ token, onLogout, dbConnectionVersion }) {
     }
   };
 
-  const formatCurrency = (val) => {
-    return new Intl.NumberFormat("en-IN", {
-      style: "currency",
-      currency: "INR",
-      maximumFractionDigits: 0,
-    }).format(val);
+  const formatKPIValue = (val, format) => {
+    if (val === null || val === undefined) return "0";
+    const num = Number(val) || 0;
+    if (format === "currency") {
+      return new Intl.NumberFormat("en-US", {
+        style: "currency",
+        currency: "USD",
+        maximumFractionDigits: 2,
+      }).format(num);
+    }
+    if (format === "percentage") {
+      return `${num.toFixed(1)}%`;
+    }
+    return num.toLocaleString();
   };
 
   return (
     <div className="dashboard-container">
       <div className="dashboard-header">
         <div>
-          <h1>Portfolio Analytics</h1>
-          <p className="subtitle">Real-time business performance metrics</p>
+          <h1>Database Dashboard Analytics</h1>
+          <p className="subtitle">Real-time dynamic metrics & visual insights</p>
         </div>
         <div className="update-status">
           <span>Last Updated: {last_updated}</span>
@@ -106,84 +114,39 @@ function Dashboard({ token, onLogout, dbConnectionVersion }) {
 
       {/* KPI Cards Grid */}
       <div className="dashboard-kpi-grid">
-        <div className="db-kpi-card kpi-revenue">
-          <div className="kpi-icon">💰</div>
-          <div className="kpi-details">
-            <span className="kpi-title">Total Revenue</span>
-            <span className="kpi-value">{formatCurrency(kpis.total_revenue)}</span>
-          </div>
-        </div>
-
-        <div className="db-kpi-card kpi-occupancy">
-          <div className="kpi-icon">🏢</div>
-          <div className="kpi-details">
-            <span className="kpi-title">Occupancy Rate</span>
-            <span className="kpi-value">{kpis.occupancy_rate}%</span>
-          </div>
-        </div>
-
-        <div className="db-kpi-card kpi-tenants">
-          <div className="kpi-icon">👥</div>
-          <div className="kpi-details">
-            <span className="kpi-title">Active Tenants</span>
-            <span className="kpi-value">{kpis.active_tenants}</span>
-          </div>
-        </div>
-
-        <div className="db-kpi-card kpi-issues">
-          <div className="kpi-icon">🛠️</div>
-          <div className="kpi-details">
-            <span className="kpi-title">Open Maintenance Issues</span>
-            <span className="kpi-value">{kpis.open_issues}</span>
-          </div>
-        </div>
+        {Array.isArray(kpis) && kpis.length > 0 ? (
+          kpis.map((kpi, idx) => (
+            <div key={idx} className="db-kpi-card">
+              <div className="kpi-icon">{kpi.icon || "📊"}</div>
+              <div className="kpi-details">
+                <span className="kpi-title">{kpi.title}</span>
+                <span className="kpi-value">{formatKPIValue(kpi.value, kpi.format)}</span>
+              </div>
+            </div>
+          ))
+        ) : (
+          <p className="no-chart-data">No KPI metrics available for this database.</p>
+        )}
       </div>
 
       {/* Visual Analytics Chart Grid */}
       <div className="dashboard-charts-grid">
-        <div className="db-chart-container">
-          <h3>📈 Revenue Growth Monthly Trend</h3>
-          <div className="chart-wrapper">
-            {charts.monthly_trend?.data?.length > 0 ? (
-              <AnalyticsChart chartData={charts.monthly_trend} />
-            ) : (
-              <div className="no-chart-data">No revenue data available.</div>
-            )}
-          </div>
-        </div>
-
-        <div className="db-chart-container">
-          <h3>💸 Operations Expenses by Category</h3>
-          <div className="chart-wrapper">
-            {charts.category_expenses?.data?.length > 0 ? (
-              <AnalyticsChart chartData={charts.category_expenses} />
-            ) : (
-              <div className="no-chart-data">No expense data available.</div>
-            )}
-          </div>
-        </div>
-
-        <div className="db-chart-container">
-          <h3>🏘️ Property Occupancy Rate (%)</h3>
-          <div className="chart-wrapper">
-            {charts.property_occupancy?.data?.length > 0 ? (
-              <AnalyticsChart chartData={charts.property_occupancy} />
-            ) : (
-              <div className="no-chart-data">No occupancy data available.</div>
-            )}
-          </div>
-        </div>
-
-        <div className="db-chart-container">
-          <h3>⚠️ Maintenance Requests by Priority</h3>
-          <div className="chart-wrapper">
-            {charts.maintenance_priorities?.data?.length > 0 ? (
-              <AnalyticsChart chartData={charts.maintenance_priorities} />
-            ) : (
-              <div className="no-chart-data">No maintenance request data available.</div>
-            )}
-          </div>
-        </div>
+        {Array.isArray(charts) && charts.length > 0 ? (
+          charts.map((chart, idx) => (
+            <div key={idx} className="db-chart-container">
+              <h3>📊 {chart.title}</h3>
+              <div className="chart-wrapper">
+                {chart.data?.length > 0 ? (
+                  <AnalyticsChart chartData={chart} />
+                ) : (
+                  <div className="no-chart-data">No data available for this chart.</div>
+                )}
+              </div>
+            </div>
+          ))
+        ) : (
+          <p className="no-chart-data">No charts available for this database.</p>
+        )}
       </div>
 
       {/* Dynamic Saved Reports Grid */}

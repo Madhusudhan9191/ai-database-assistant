@@ -1,0 +1,193 @@
+.recon-workspace {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.recon-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.recon-subtabs {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.recon-subtab {
+  padding: 7px 14px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(30, 41, 59, 0.55);
+  color: inherit;
+  cursor: pointer;
+  font-size: 0.9rem;
+}
+
+.recon-subtab.active {
+  background: #2563eb;
+  border-color: #3b82f6;
+  color: #fff;
+  font-weight: 600;
+}
+
+.recon-card {
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 10px;
+  padding: 16px;
+  background: rgba(15, 23, 42, 0.45);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.light-theme .recon-card {
+  background: #ffffff;
+  border-color: #cbd5e1;
+}
+
+.recon-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+}
+
+.recon-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 160px;
+}
+
+.recon-field label {
+  font-size: 0.8rem;
+  opacity: 0.8;
+}
+
+.recon-field input,
+.recon-field select {
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(15, 23, 42, 0.6);
+  color: inherit;
+}
+
+.light-theme .recon-field input,
+.light-theme .recon-field select {
+  background: #f8fafc;
+}
+
+.recon-btn {
+  padding: 8px 14px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: #2563eb;
+  color: #fff;
+  cursor: pointer;
+  font-weight: 500;
+}
+
+.recon-btn.secondary {
+  background: transparent;
+  border-color: rgba(148, 163, 184, 0.45);
+  color: inherit;
+}
+
+.recon-btn.danger {
+  background: #dc2626;
+}
+
+.recon-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.recon-banner {
+  padding: 10px 12px;
+  border-radius: 6px;
+  font-size: 0.88rem;
+}
+
+.recon-banner.error {
+  background: rgba(220, 38, 38, 0.16);
+  border: 1px solid rgba(220, 38, 38, 0.4);
+}
+
+.recon-banner.warn {
+  background: rgba(217, 119, 6, 0.16);
+  border: 1px solid rgba(217, 119, 6, 0.4);
+}
+
+.recon-banner.ok {
+  background: rgba(22, 163, 74, 0.16);
+  border: 1px solid rgba(22, 163, 74, 0.4);
+}
+
+.recon-table-wrap {
+  overflow-x: auto;
+  max-height: 360px;
+  border: 1px solid rgba(148, 163, 184, 0.2);
+  border-radius: 8px;
+}
+
+.recon-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+
+.recon-table th,
+.recon-table td {
+  padding: 7px 10px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.18);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.recon-table th {
+  position: sticky;
+  top: 0;
+  background: rgba(30, 41, 59, 0.95);
+  font-weight: 600;
+}
+
+.light-theme .recon-table th {
+  background: #f1f5f9;
+}
+
+.recon-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 12px;
+}
+
+.recon-kpi {
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  border-radius: 8px;
+  padding: 12px;
+  background: rgba(30, 41, 59, 0.45);
+}
+
+.light-theme .recon-kpi {
+  background: #f8fafc;
+}
+
+.recon-kpi-label {
+  font-size: 0.78rem;
+  opacity: 0.75;
+}
+
+.recon-kpi-value {
+  font-size: 1.25rem;
+  font-weight: 700;
+  margin-top: 4px;
+}

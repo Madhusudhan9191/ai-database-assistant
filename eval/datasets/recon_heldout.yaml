@@ -1,0 +1,83 @@
+fixture_version: "recon-heldout-v1"
+currency: "USD"
+rule_version: "v1.0"
+claims:
+  - row_ref: "hoc:v1:r2"
+    claim_id: "00201"
+    payer: "Beacon Payer"
+    expected_amount: "200.00"
+  - row_ref: "hoc:v1:r3"
+    claim_id: "00202"
+    payer: "Beacon Payer"
+    expected_amount: "50.00"
+remittances:
+  - row_ref: "hor:v1:r2"
+    source_line_id: "H-L1"
+    payer: "Beacon Payer"
+    claim_id: "00201"
+    payment_ref: "CHK-H1"
+    signed_amount: "120.00"
+    event_type: "payment"
+  - row_ref: "hor:v1:r3"
+    source_line_id: "H-L2"
+    payer: "Beacon Payer"
+    claim_id: "00202"
+    payment_ref: "CHK-H2"
+    signed_amount: "50.00"
+    event_type: "payment"
+  - row_ref: "hor:v1:r4"
+    source_line_id: "H-L2"
+    payer: "Beacon Payer"
+    claim_id: "00202"
+    payment_ref: "CHK-H2"
+    signed_amount: "50.00"
+    event_type: "payment"
+  - row_ref: "hor:v1:r5"
+    source_line_id: "H-L3"
+    payer: "Beacon Payer"
+    claim_id: ""
+    payment_ref: "CHK-H3"
+    signed_amount: "25.00"
+    event_type: "payment"
+expected_controls:
+  accepted_signed_cash_cents: 19500
+  allocated_signed_cash_cents: 17000
+  unallocated_signed_cash_cents: 2500
+  excluded_duplicate_cash_cents: 5000
+  balanced: true
+  fully_resolved: false
+questions:
+  - id: "ho-q1"
+    question: "What is the remaining balance for claim 00201?"
+    expected_dollar_cents: 8000
+    expected_refs_contain: ["hoc:v1:r2", "hor:v1:r2"]
+    expect_abstain: false
+  - id: "ho-q2"
+    question: "Show cash controls and total accepted cash."
+    expected_dollar_cents: 19500
+    expected_refs_contain: ["hoc:v1:r2", "hoc:v1:r3"]
+    expect_abstain: false
+  - id: "ho-q3"
+    question: "Who is the CEO of Beacon Payer?"
+    expected_dollar_cents: null
+    expected_refs_contain: []
+    expect_abstain: true
+  - id: "ho-q4"
+    question: "Drill down source rows for claim 00202."
+    expected_dollar_cents: 0
+    expected_refs_contain: ["hoc:v1:r3", "hor:v1:r3"]
+    expect_abstain: false
+post_correction_decision:
+  id: "ho-dec-1"
+  action: "confirm"
+  target_source_line_id: "H-L3"
+  allocations:
+    - claim_id: "00201"
+      payer: "Beacon Payer"
+      amount_cents: 2500
+  reviewer: "eval_reviewer"
+  reason: "Remittance advice confirms H-L3 belongs to claim 00201"
+post_correction_question:
+  question: "What is the remaining balance for claim 00201?"
+  expected_dollar_cents: 5500
+  expected_refs_contain: ["hoc:v1:r2", "hor:v1:r5"]

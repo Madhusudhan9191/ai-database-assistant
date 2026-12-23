@@ -11,22 +11,22 @@ router = APIRouter()
 def test_connection(data: ConnectionRequest, current_user: dict = Depends(get_current_user)):
 
     try:
-        # Load password from database if not provided (for secure auto-reconnect)
+        # Load password from database if not provided (for secure auto-reconnect or database switching)
         password = data.password
-        if not password:
+        if not password and data.db_type != "sqlite":
             from app.db.metadata_db import get_user_connection
             saved = get_user_connection(current_user["id"])
             if (saved and 
                 saved["db_type"] == data.db_type and 
                 saved["host"] == data.host and 
                 str(saved["port"]) == str(data.port) and 
-                saved["database"] == data.database and 
-                saved["username"] == data.username):
+                saved["username"] == data.username and
+                saved.get("password")):
                 password = saved["password"]
             else:
                 raise HTTPException(
                     status_code=400,
-                    detail="Database password is required."
+                    detail="Database password is required. Please enter your database password."
                 )
 
         if data.db_type == "postgres":
@@ -64,30 +64,43 @@ def test_connection(data: ConnectionRequest, current_user: dict = Depends(get_cu
             )
             conn.close()
 
+        elif data.db_type == "sqlite":
+            import os, sqlite3
+            if not os.path.exists(data.database):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"SQLite database file not found at path: {data.database}"
+                )
+            conn = sqlite3.connect(data.database)
+            conn.close()
+
         else:
             raise HTTPException(
                 status_code=400,
                 detail=f"Unsupported database type: {data.db_type}",
             )
 
+        host_val = data.host or ("localhost" if data.db_type == "sqlite" else "")
+        username_val = data.username or ("sqlite" if data.db_type == "sqlite" else "")
+
         # Save to metadata DB
         from app.db.metadata_db import save_user_connection
         save_user_connection(
             user_id=current_user["id"],
             db_type=data.db_type,
-            host=data.host,
+            host=host_val,
             port=str(data.port),
             database=data.database,
-            username=data.username,
+            username=username_val,
             password=password
         )
 
         # Save to active connection store
         active_connection["db_type"] = data.db_type
-        active_connection["host"] = data.host
+        active_connection["host"] = host_val
         active_connection["port"] = data.port
         active_connection["database"] = data.database
-        active_connection["username"] = data.username
+        active_connection["username"] = username_val
         active_connection["password"] = password
 
         return {

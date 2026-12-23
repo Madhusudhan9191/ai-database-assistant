@@ -114,7 +114,7 @@ Allowed chart_type values: line, area, bar, pie, scatter, none
 
     try:
         response = client.chat.completions.create(
-            model="llama-3.1-8b-instant",
+            model="openai/gpt-oss-20b",
             messages=[
                 {
                     "role": "user",

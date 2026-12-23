@@ -252,3 +252,19 @@ def refresh_token(data: RefreshRequest):
         "user": user
     }
 
+
+@router.post("/logout")
+def logout(data: RefreshRequest):
+    """
+    Invalidates the given refresh token so it cannot be used to mint new
+    access tokens. The client should also discard its locally stored tokens.
+    Does not require an Authorization header — works even after the access
+    token has expired, which is the common logout-after-inactivity case.
+    """
+    from app.db.metadata_db import get_user_by_refresh_token, clear_refresh_token
+    user = get_user_by_refresh_token(data.refresh_token)
+    if user:
+        clear_refresh_token(user["id"])
+        auth_logger.info(f"User '{user['username']}' logged out and refresh token invalidated.")
+    # Always return 200 — don't leak whether the token was valid
+    return {"message": "Logged out successfully"}

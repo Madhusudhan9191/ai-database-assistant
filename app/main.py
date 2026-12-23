@@ -3,6 +3,7 @@ from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 import time
 import logging
+import uuid
 from contextlib import asynccontextmanager
 from app.core.logging_config import setup_logging
 from app.core.config import settings
@@ -15,10 +16,14 @@ setup_logging()
 from app.services.auth_service import decode_access_token
 from app.routes.connection import router as connection_router
 from app.routes.schema import router as schema_router
+from app.routes.datasets import router as datasets_router
+from app.routes.reconciliation import router as reconciliation_router
 from app.routes.dashboard import router as dashboard_router
 from app.routes.auth import router as auth_router
 from app.routes.admin import router as admin_router
 from app.routes.ask import router as ask_router
+from app.routes.ask_v2 import router as ask_v2_router
+from app.routes.voice import router as voice_router
 from app.routes.history import router as history_router
 from app.routes.favorites import router as favorites_router
 from app.routes.reports import router as reports_router
@@ -28,6 +33,8 @@ logger = logging.getLogger(__name__)
 
 async def load_connection_context(request: Request):
     """Global dependency to load the active database connection context for the request's user."""
+    from app.db.connection_store import active_connection_ctx
+    active_connection_ctx.set({})
     auth_header = request.headers.get("Authorization")
     if auth_header and auth_header.startswith("Bearer "):
         token = auth_header.split(" ")[1]
@@ -61,8 +68,15 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan=lifespan, dependencies=[Depends(load_connection_context)])
 
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()],
+    allow_credentials=True,
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "Authorization", "Accept", "X-Request-ID"],
+)
+
 # Middleware to inject X-Request-ID
-import uuid
 @app.middleware("http")
 async def add_request_id_header(request: Request, call_next):
     request_id = str(uuid.uuid4())
@@ -74,21 +88,16 @@ async def add_request_id_header(request: Request, call_next):
 app.include_router(auth_router)
 app.include_router(connection_router)
 app.include_router(schema_router)
+app.include_router(datasets_router)
+app.include_router(reconciliation_router)
 app.include_router(dashboard_router)
 app.include_router(admin_router)
 app.include_router(ask_router)
+app.include_router(ask_v2_router)
+app.include_router(voice_router)
 app.include_router(history_router)
 app.include_router(favorites_router)
 app.include_router(reports_router)
-
-
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[origin.strip() for origin in settings.cors_origins.split(",") if origin.strip()],
-    allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type", "Authorization", "Accept", "X-Request-ID"],
-)
 
 
 @app.get("/")
@@ -124,6 +133,3 @@ async def global_exception_handler(request, exc):
         status_code=500,
         content={"detail": "An internal server error occurred. Please contact the administrator."},
     )
-
-
-

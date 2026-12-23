@@ -122,10 +122,8 @@
 /* --- KPI Cards --- */
 .kpi-grid {
   display: grid;
-  grid-template-columns: repeat(
-    auto-fit,
-    minmax(150px, 1fr)
-  );
+  grid-template-columns: repeat(auto-fit,
+      minmax(150px, 1fr));
   gap: 12px;
   margin-bottom: 20px;
 }
@@ -369,7 +367,82 @@
   gap: 10px;
 }
 
-.copy-btn, .save-report-btn, .fav-query-btn {
+/* --- Voice Input (mic button in query bar) --- */
+.query-card button.voice-input-btn {
+  width: 55px;
+  height: 55px;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--bg-input);
+  border: 1px solid var(--border-color);
+  color: var(--text-main);
+  font-size: 20px;
+  flex-shrink: 0;
+  transition: background 0.2s, transform 0.15s;
+}
+
+.query-card button.voice-input-btn:hover:not(:disabled) {
+  transform: scale(1.05);
+}
+
+.query-card button.voice-status-recording {
+  background: #dc2626;
+  border-color: #dc2626;
+  color: white;
+  animation: voice-pulse 1.2s ease-in-out infinite;
+}
+
+.query-card button.voice-status-transcribing {
+  background: var(--bg-input);
+  opacity: 0.7;
+  cursor: wait;
+}
+
+.query-card button.voice-status-error {
+  border-color: #dc2626;
+  color: #dc2626;
+}
+
+@keyframes voice-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.5);
+  }
+
+  70% {
+    box-shadow: 0 0 0 10px rgba(220, 38, 38, 0);
+  }
+
+  100% {
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0);
+  }
+}
+
+/* --- Listen button (TTS playback for explanations) --- */
+.listen-btn {
+  margin-left: auto;
+  background: var(--bg-input);
+  border: 1px solid var(--border-color);
+  color: var(--text-main);
+  border-radius: 8px;
+  padding: 4px 12px;
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.listen-btn:hover:not(:disabled) {
+  background: var(--bg-card);
+}
+
+.listen-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+
+.copy-btn,
+.save-report-btn,
+.fav-query-btn {
   background: var(--bg-input);
   border: 1px solid var(--border-color);
   color: var(--text-main);
@@ -409,4 +482,3 @@
   background: rgba(239, 68, 68, 0.15);
   border-color: #ef4444;
 }
-

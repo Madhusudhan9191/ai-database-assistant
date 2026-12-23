@@ -1,7 +1,9 @@
 import "./ChatArea.css";
 import AnalyticsChart from "./AnalyticsChart";
+import QueryAnalysis from "./QueryAnalysis";
 import * as XLSX from "xlsx";
 import { useEffect, useRef, useState } from "react";
+import VoiceInput, { speakText } from "./VoiceInput";
 
 const escapeCSV = (value) => {
   const str = String(value ?? "");
@@ -96,9 +98,23 @@ function ChatArea({
   settings,
   onSaveReport,
   onAddFavorite,
+  token,
 }) {
   const [dryRun, setDryRun] = useState(false);
+  const [speakingId, setSpeakingId] = useState(null);
   const messagesEndRef = useRef(null);
+
+  const handleListen = async (msg) => {
+    const textToSpeak = msg.explanation || "No explanation available for this result.";
+    try {
+      setSpeakingId(msg.id);
+      await speakText(token, textToSpeak);
+    } catch (err) {
+      console.error("Voice playback failed:", err);
+    } finally {
+      setSpeakingId(null);
+    }
+  };
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({
@@ -141,252 +157,261 @@ function ChatArea({
 
             {msg.role === "assistant" &&
               !msg.error && (
-              <div className="assistant-message">
-                {msg.query_analysis && (
-                  <QueryAnalysis analysis={msg.query_analysis} />
-                )}
+                <div className="assistant-message">
+                  {msg.query_analysis && (
+                    <QueryAnalysis analysis={msg.query_analysis} />
+                  )}
 
-                {msg.explanation && (
-                  <div className="query-explanation">
-                    💡 {msg.explanation}
-                  </div>
-                )}
-
-                <div className="sql-card">
-                  <div className="sql-header">
-                    <h3>Generated SQL</h3>
-                    <div className="sql-actions">
-                      {msg.execution_time_ms && (
-                        <span className="exec-time">
-                          ⚡ {msg.execution_time_ms}ms
-                        </span>
-                      )}
-                      <CopyButton
-                        text={msg.generated_sql}
-                      />
+                  {msg.explanation && (
+                    <div className="query-explanation">
+                      💡 {msg.explanation}
                       <button
-                        className="save-report-btn"
-                        onClick={() =>
-                          onSaveReport(
-                            msg.question || "Custom Report",
-                            msg.generated_sql,
-                            msg.chart_type || "bar"
-                          )
-                        }
-                        title="Save report to dashboard"
+                        type="button"
+                        className="listen-btn"
+                        onClick={() => handleListen(msg)}
+                        disabled={speakingId === msg.id}
+                        title="Listen to this explanation"
                       >
-                        ⭐ Save Report
+                        {speakingId === msg.id ? "🔊 Speaking…" : "🔊 Listen"}
                       </button>
-                      <button
-                        className="fav-query-btn"
-                        onClick={() =>
-                          onAddFavorite(
-                            msg.question || "Custom Query",
-                            msg.generated_sql
-                          )
-                        }
-                        title="Add to favorites list"
-                      >
-                        ❤️ Favorite
-                      </button>
-                    </div>
-                  </div>
-                  <pre>{msg.generated_sql}</pre>
-                </div>
-
-                {msg.kpis &&
-                  msg.kpis.length > 0 && (
-                    <div className="kpi-grid">
-                      {msg.kpis.map(
-                        (kpi, index) => (
-                          <div
-                            key={index}
-                            className={`kpi-card kpi-${kpi.type}`}
-                          >
-                            <div className="kpi-value">
-                              {kpi.value}
-                            </div>
-                            <div className="kpi-label">
-                              {kpi.label}
-                            </div>
-                          </div>
-                        )
-                      )}
                     </div>
                   )}
 
-                <div className="results-card">
-                  <div className="results-header">
-                    <h3>Results</h3>
-
-                    <div className="export-buttons">
-                      <button
-                        className="export-btn"
-                        onClick={() =>
-                          exportCSV(msg.data)
-                        }
-                      >
-                        CSV
-                      </button>
-
-                      <button
-                        className="export-btn"
-                        onClick={() =>
-                          exportExcel(msg.data)
-                        }
-                      >
-                        Excel
-                      </button>
+                  <div className="sql-card">
+                    <div className="sql-header">
+                      <h3>Generated SQL</h3>
+                      <div className="sql-actions">
+                        {msg.execution_time_ms && (
+                          <span className="exec-time">
+                            ⚡ {msg.execution_time_ms}ms
+                          </span>
+                        )}
+                        <CopyButton
+                          text={msg.generated_sql}
+                        />
+                        <button
+                          className="save-report-btn"
+                          onClick={() =>
+                            onSaveReport(
+                              msg.question || "Custom Report",
+                              msg.generated_sql,
+                              msg.chart_type || "bar"
+                            )
+                          }
+                          title="Save report to dashboard"
+                        >
+                          ⭐ Save Report
+                        </button>
+                        <button
+                          className="fav-query-btn"
+                          onClick={() =>
+                            onAddFavorite(
+                              msg.question || "Custom Query",
+                              msg.generated_sql
+                            )
+                          }
+                          title="Add to favorites list"
+                        >
+                          ❤️ Favorite
+                        </button>
+                      </div>
                     </div>
+                    <pre>{msg.generated_sql}</pre>
                   </div>
 
-                  {msg.data &&
-                  msg.data.length > 0 ? (
-                    <>
-                      <table className="results-table">
-                        <thead>
-                          <tr>
-                            {Object.keys(
-                              msg.data[0]
-                            ).map((key) => (
-                              <th key={key}>
-                                {key}
-                              </th>
-                            ))}
-                          </tr>
-                        </thead>
+                  {msg.kpis &&
+                    msg.kpis.length > 0 && (
+                      <div className="kpi-grid">
+                        {msg.kpis.map(
+                          (kpi, index) => (
+                            <div
+                              key={index}
+                              className={`kpi-card kpi-${kpi.type}`}
+                            >
+                              <div className="kpi-value">
+                                {kpi.value}
+                              </div>
+                              <div className="kpi-label">
+                                {kpi.label}
+                              </div>
+                            </div>
+                          )
+                        )}
+                      </div>
+                    )}
 
-                        <tbody>
-                          {msg.data
-                            .slice(0, 10)
-                            .map(
-                              (
-                                row,
-                                index
-                              ) => (
-                                <tr
-                                  key={index}
-                                >
-                                  {Object.values(
-                                    row
-                                  ).map(
-                                    (
-                                      value,
-                                      i
-                                    ) => (
-                                      <td
-                                        key={i}
-                                      >
-                                        {String(
-                                          value
-                                        )}
-                                      </td>
-                                    )
-                                  )}
-                                </tr>
-                              )
-                            )}
-                        </tbody>
-                      </table>
+                  <div className="results-card">
+                    <div className="results-header">
+                      <h3>Results</h3>
 
-                      <p className="row-count">
-                        Showing first{" "}
-                        {Math.min(
-                          msg.data.length,
-                          10
-                        )}{" "}
-                        of {msg.data.length} rows
+                      <div className="export-buttons">
+                        <button
+                          className="export-btn"
+                          onClick={() =>
+                            exportCSV(msg.data)
+                          }
+                        >
+                          CSV
+                        </button>
+
+                        <button
+                          className="export-btn"
+                          onClick={() =>
+                            exportExcel(msg.data)
+                          }
+                        >
+                          Excel
+                        </button>
+                      </div>
+                    </div>
+
+                    {msg.data &&
+                      msg.data.length > 0 ? (
+                      <>
+                        <table className="results-table">
+                          <thead>
+                            <tr>
+                              {Object.keys(
+                                msg.data[0]
+                              ).map((key) => (
+                                <th key={key}>
+                                  {key}
+                                </th>
+                              ))}
+                            </tr>
+                          </thead>
+
+                          <tbody>
+                            {msg.data
+                              .slice(0, 10)
+                              .map(
+                                (
+                                  row,
+                                  index
+                                ) => (
+                                  <tr
+                                    key={index}
+                                  >
+                                    {Object.values(
+                                      row
+                                    ).map(
+                                      (
+                                        value,
+                                        i
+                                      ) => (
+                                        <td
+                                          key={i}
+                                        >
+                                          {String(
+                                            value
+                                          )}
+                                        </td>
+                                      )
+                                    )}
+                                  </tr>
+                                )
+                              )}
+                          </tbody>
+                        </table>
+
+                        <p className="row-count">
+                          Showing first{" "}
+                          {Math.min(
+                            msg.data.length,
+                            10
+                          )}{" "}
+                          of {msg.data.length} rows
+                        </p>
+                      </>
+                    ) : (
+                      <p>
+                        No records found.
                       </p>
-                    </>
-                  ) : (
-                    <p>
-                      No records found.
-                    </p>
-                  )}
+                    )}
+                  </div>
+
+                  {settings.showInsights &&
+                    msg.insights && (
+                      <div className="insights-card">
+                        <h3>🧠 AI Analysis</h3>
+
+                        {typeof msg.insights ===
+                          "object" ? (
+                          <div className="insights-sections">
+                            {msg.insights
+                              .executive_summary && (
+                                <div className="insight-section summary-section">
+                                  <h4>
+                                    📋 Executive Summary
+                                  </h4>
+                                  <p>
+                                    {
+                                      msg.insights
+                                        .executive_summary
+                                    }
+                                  </p>
+                                </div>
+                              )}
+
+                            {msg.insights
+                              .key_findings && (
+                                <div className="insight-section findings-section">
+                                  <h4>
+                                    🔍 Key Findings
+                                  </h4>
+                                  <pre className="insight-content">
+                                    {
+                                      msg.insights
+                                        .key_findings
+                                    }
+                                  </pre>
+                                </div>
+                              )}
+
+                            {msg.insights.risks && (
+                              <div className="insight-section risks-section">
+                                <h4>
+                                  ⚠️ Risks
+                                </h4>
+                                <pre className="insight-content">
+                                  {msg.insights.risks}
+                                </pre>
+                              </div>
+                            )}
+
+                            {msg.insights
+                              .recommendations && (
+                                <div className="insight-section recommendations-section">
+                                  <h4>
+                                    💡 Recommendations
+                                  </h4>
+                                  <pre className="insight-content">
+                                    {
+                                      msg.insights
+                                        .recommendations
+                                    }
+                                  </pre>
+                                </div>
+                              )}
+                          </div>
+                        ) : (
+                          <p>{msg.insights}</p>
+                        )}
+                      </div>
+                    )}
+
+                  {settings.showCharts &&
+                    msg.show_chart && (
+                      <div className="chart-card">
+                        <AnalyticsChart
+                          chartData={
+                            msg.chart_data
+                          }
+                        />
+                      </div>
+                    )}
                 </div>
-
-                {settings.showInsights &&
-                  msg.insights && (
-                    <div className="insights-card">
-                      <h3>🧠 AI Analysis</h3>
-
-                      {typeof msg.insights ===
-                      "object" ? (
-                        <div className="insights-sections">
-                          {msg.insights
-                            .executive_summary && (
-                            <div className="insight-section summary-section">
-                              <h4>
-                                📋 Executive Summary
-                              </h4>
-                              <p>
-                                {
-                                  msg.insights
-                                    .executive_summary
-                                }
-                              </p>
-                            </div>
-                          )}
-
-                          {msg.insights
-                            .key_findings && (
-                            <div className="insight-section findings-section">
-                              <h4>
-                                🔍 Key Findings
-                              </h4>
-                              <pre className="insight-content">
-                                {
-                                  msg.insights
-                                    .key_findings
-                                }
-                              </pre>
-                            </div>
-                          )}
-
-                          {msg.insights.risks && (
-                            <div className="insight-section risks-section">
-                              <h4>
-                                ⚠️ Risks
-                              </h4>
-                              <pre className="insight-content">
-                                {msg.insights.risks}
-                              </pre>
-                            </div>
-                          )}
-
-                          {msg.insights
-                            .recommendations && (
-                            <div className="insight-section recommendations-section">
-                              <h4>
-                                💡 Recommendations
-                              </h4>
-                              <pre className="insight-content">
-                                {
-                                  msg.insights
-                                    .recommendations
-                                }
-                              </pre>
-                            </div>
-                          )}
-                        </div>
-                      ) : (
-                        <p>{msg.insights}</p>
-                      )}
-                    </div>
-                  )}
-
-                {settings.showCharts &&
-                  msg.show_chart && (
-                    <div className="chart-card">
-                      <AnalyticsChart
-                        chartData={
-                          msg.chart_data
-                        }
-                      />
-                    </div>
-                  )}
-              </div>
-            )}
+              )}
           </div>
         ))}
 
@@ -407,6 +432,14 @@ function ChatArea({
             if (e.key === "Enter") {
               handleQuery();
             }
+          }}
+        />
+
+        <VoiceInput
+          disabled={loading}
+          onResult={(text) => {
+            setQuestion(text);
+            handleQuery(text);
           }}
         />
 
@@ -435,8 +468,8 @@ function ChatArea({
           {loading
             ? "Running..."
             : dryRun
-            ? "Validate SQL"
-            : "Ask AI"}
+              ? "Validate SQL"
+              : "Ask AI"}
         </button>
       </div>
     </div>

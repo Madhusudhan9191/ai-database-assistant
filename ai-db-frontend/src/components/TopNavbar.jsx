@@ -17,6 +17,12 @@ function TopNavbar({ activeTab, setActiveTab, user }) {
         >
           📊 Dashboard
         </button>
+        <button
+          className={`nav-tab ${activeTab === "reconcile" ? "active" : ""}`}
+          onClick={() => setActiveTab("reconcile")}
+        >
+          🧾 Reconcile
+        </button>
         {user?.is_admin && (
           <button
             className={`nav-tab ${activeTab === "admin" ? "active" : ""}`}

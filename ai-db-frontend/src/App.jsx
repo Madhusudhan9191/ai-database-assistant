@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import "./App.css";
 import { API_BASE_URL } from "./config";
+import { authFetch } from "./utils/api";
 
 import LeftSidebar from "./components/LeftSidebar";
 import RightSidebar from "./components/RightSidebar";
@@ -10,6 +11,7 @@ import Dashboard from "./components/Dashboard";
 import SaveReportModal from "./components/SaveReportModal";
 import AuthPage from "./components/AuthPage";
 import AdminDashboard from "./components/AdminDashboard";
+import ReconciliationWorkspace from "./components/ReconciliationWorkspace";
 
 function App() {
   const [user, setUser] = useState(() => {
@@ -33,7 +35,7 @@ function App() {
   const [pendingReportData, setPendingReportData] = useState(null);
 
   const [selectedQuery, setSelectedQuery] =
-   useState(null);
+    useState(null);
 
   const [dbConnectionVersion, setDbConnectionVersion] = useState(0);
   const handleConnectionChange = () => {
@@ -48,11 +50,11 @@ function App() {
     },
   ]);
   const [activeConversationId, setActiveConversationId] =
-useState(() =>
-  conversations.length > 0
-    ? conversations[0].id
-    : null
-);
+    useState(() =>
+      conversations.length > 0
+        ? conversations[0].id
+        : null
+    );
 
   useEffect(() => {
     if (conversations.length > 0) {
@@ -72,28 +74,40 @@ useState(() =>
     return saved
       ? JSON.parse(saved)
       : {
-          darkMode: true,
-          showCharts: true,
-          showInsights: true,
-          autoConnect: true,
-        };
+        darkMode: true,
+        showCharts: true,
+        showInsights: true,
+        autoConnect: true,
+      };
   });
 
   const activeConversation =
-  conversations.find(
-    (conversation) =>
-      conversation.id === activeConversationId
-  ) || {
-    messages: []
-  };
+    conversations.find(
+      (conversation) =>
+        conversation.id === activeConversationId
+    ) || {
+      messages: []
+    };
 
   const handleLoginSuccess = (userData, userToken) => {
     setUser(userData);
     setToken(userToken);
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    // Invalidate the refresh token on the server so it can't be reused
+    const storedRefreshToken = localStorage.getItem("auth-refresh-token");
+    if (storedRefreshToken) {
+      try {
+        await fetch(`${API_BASE_URL}/auth/logout`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ refresh_token: storedRefreshToken }),
+        });
+      } catch { /* ignore network errors during logout */ }
+    }
     localStorage.removeItem("auth-token");
+    localStorage.removeItem("auth-refresh-token");
     localStorage.removeItem("auth-user");
     setUser(null);
     setToken(null);
@@ -113,21 +127,14 @@ useState(() =>
   const syncMetadata = async () => {
     if (!token) return;
     try {
-      const headers = { "Authorization": `Bearer ${token}` };
-      const histRes = await fetch(API_BASE_URL + "/history", { headers });
-      if (histRes.status === 401) {
-        handleLogout();
-        return;
-      }
+      const histRes = await authFetch(API_BASE_URL + "/history", {}, token, handleLogout, setToken);
+      if (histRes.status === 401) return; // logout already triggered by authFetch
       if (histRes.ok) {
         const histData = await histRes.json();
         setQueryHistory(histData);
       }
-      const favsRes = await fetch(API_BASE_URL + "/favorites", { headers });
-      if (favsRes.status === 401) {
-        handleLogout();
-        return;
-      }
+      const favsRes = await authFetch(API_BASE_URL + "/favorites", {}, token, handleLogout, setToken);
+      if (favsRes.status === 401) return;
       if (favsRes.ok) {
         const favsData = await favsRes.json();
         setFavorites(favsData);
@@ -145,14 +152,8 @@ useState(() =>
 
   const handleDeleteQuery = async (id) => {
     try {
-      const res = await fetch(`${API_BASE_URL}/history/${id}`, {
-        method: "DELETE",
-        headers: { "Authorization": `Bearer ${token}` }
-      });
-      if (res.status === 401) {
-        handleLogout();
-        return;
-      }
+      const res = await authFetch(`${API_BASE_URL}/history/${id}`, { method: "DELETE" }, token, handleLogout, setToken);
+      if (res.status === 401) return;
       if (res.ok) {
         setQueryHistory((prev) => prev.filter((q) => q.id !== id));
       }
@@ -163,18 +164,12 @@ useState(() =>
 
   const handleDeleteBulkQueries = async (ids) => {
     try {
-      const res = await fetch(API_BASE_URL + "/history/bulk-delete", {
+      const res = await authFetch(API_BASE_URL + "/history/bulk-delete", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${token}`
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ ids }),
-      });
-      if (res.status === 401) {
-        handleLogout();
-        return;
-      }
+      }, token, handleLogout, setToken);
+      if (res.status === 401) return;
       if (res.ok) {
         setQueryHistory((prev) => prev.filter((q) => !ids.includes(q.id)));
       }
@@ -185,14 +180,8 @@ useState(() =>
 
   const handleClearHistory = async () => {
     try {
-      const res = await fetch(API_BASE_URL + "/history", {
-        method: "DELETE",
-        headers: { "Authorization": `Bearer ${token}` }
-      });
-      if (res.status === 401) {
-        handleLogout();
-        return;
-      }
+      const res = await authFetch(API_BASE_URL + "/history", { method: "DELETE" }, token, handleLogout, setToken);
+      if (res.status === 401) return;
       if (res.ok) {
         setQueryHistory([]);
       }
@@ -203,22 +192,14 @@ useState(() =>
 
   const handleAddFavorite = async (question, generated_sql) => {
     try {
-      const res = await fetch(API_BASE_URL + "/favorites", {
+      const res = await authFetch(API_BASE_URL + "/favorites", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${token}`
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ question, generated_sql }),
-      });
-      if (res.status === 401) {
-        handleLogout();
-        return;
-      }
+      }, token, handleLogout, setToken);
+      if (res.status === 401) return;
       if (res.ok) {
-        const favsRes = await fetch(API_BASE_URL + "/favorites", {
-          headers: { "Authorization": `Bearer ${token}` }
-        });
+        const favsRes = await authFetch(API_BASE_URL + "/favorites", {}, token, handleLogout, setToken);
         if (favsRes.ok) {
           const data = await favsRes.json();
           setFavorites(data);
@@ -231,14 +212,8 @@ useState(() =>
 
   const handleRemoveFavorite = async (id) => {
     try {
-      const res = await fetch(`${API_BASE_URL}/favorites/${id}`, {
-        method: "DELETE",
-        headers: { "Authorization": `Bearer ${token}` }
-      });
-      if (res.status === 401) {
-        handleLogout();
-        return;
-      }
+      const res = await authFetch(`${API_BASE_URL}/favorites/${id}`, { method: "DELETE" }, token, handleLogout, setToken);
+      if (res.status === 401) return;
       if (res.ok) {
         setFavorites((prev) => prev.filter((f) => f.id !== id));
       }
@@ -255,33 +230,31 @@ useState(() =>
   const handleSaveReportConfirm = async (reportName) => {
     if (!pendingReportData) return;
     try {
-      const res = await fetch(API_BASE_URL + "/reports", {
+      const res = await authFetch(API_BASE_URL + "/reports", {
         method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${token}`
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           report_name: reportName,
           question: pendingReportData.question,
           generated_sql: pendingReportData.generated_sql,
           chart_type: pendingReportData.chart_type,
         }),
-      });
-      if (res.status === 401) {
-        handleLogout();
-      }
+      }, token, handleLogout, setToken);
+      if (res.status === 401) return;
     } catch (err) {
       console.error("Failed to save report:", err);
+    } finally {
+      setSaveModalOpen(false);
+      setPendingReportData(null);
     }
   };
 
   useEffect(() => {
-  localStorage.setItem(
-    "app-settings",
-    JSON.stringify(settings)
-  );
-}, [settings]);
+    localStorage.setItem(
+      "app-settings",
+      JSON.stringify(settings)
+    );
+  }, [settings]);
 
 
 
@@ -289,25 +262,25 @@ useState(() =>
 
 
   const addAssistantMessage = (message) => {
-  setConversations((prev) =>
-    prev.map((conversation) => {
-      if (
-        conversation.id !==
-        activeConversationId
-      ) {
-        return conversation;
-      }
+    setConversations((prev) =>
+      prev.map((conversation) => {
+        if (
+          conversation.id !==
+          activeConversationId
+        ) {
+          return conversation;
+        }
 
-      return {
-        ...conversation,
-        messages: [
-          ...conversation.messages,
-          message,
-        ],
-      };
-    })
-  );
-};
+        return {
+          ...conversation,
+          messages: [
+            ...conversation.messages,
+            message,
+          ],
+        };
+      })
+    );
+  };
 
 
   const handleQuery = async (queryText) => {
@@ -317,24 +290,19 @@ useState(() =>
     try {
       setLoading(true);
 
-      const res = await fetch(
+      const res = await authFetch(
         API_BASE_URL + "/ask",
         {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "Authorization": `Bearer ${token}`
-          },
-          body: JSON.stringify({
-            question: q,
-          }),
-        }
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ question: q }),
+        },
+        token,
+        handleLogout,
+        setToken
       );
 
-      if (res.status === 401) {
-        handleLogout();
-        return;
-      }
+      if (res.status === 401) return; // logout already triggered by authFetch
 
       const data = await res.json();
 
@@ -434,11 +402,11 @@ useState(() =>
 
             title:
               conversation.title ===
-              "New Chat"
+                "New Chat"
                 ? q
-                    .split(" ")
-                    .slice(0, 4)
-                    .join(" ")
+                  .split(" ")
+                  .slice(0, 4)
+                  .join(" ")
                 : conversation.title,
 
             messages: [
@@ -513,13 +481,12 @@ useState(() =>
   }
 
   return (
-  <div
-    className={`app-layout ${
-      settings.darkMode
-        ? "dark-theme"
-        : "light-theme"
-    }`}
-  >
+    <div
+      className={`app-layout ${settings.darkMode
+          ? "dark-theme"
+          : "light-theme"
+        }`}
+    >
       <LeftSidebar
         open={leftOpen}
         toggle={() =>
@@ -556,13 +523,21 @@ useState(() =>
             settings={settings}
             onSaveReport={handleSaveReportClick}
             onAddFavorite={handleAddFavorite}
+            token={token}
           />
         )}
         {activeTab === "dashboard" && (
-           <Dashboard
+          <Dashboard
             token={token}
             onLogout={handleLogout}
             dbConnectionVersion={dbConnectionVersion}
+          />
+        )}
+        {activeTab === "reconcile" && (
+          <ReconciliationWorkspace
+            token={token}
+            onLogout={handleLogout}
+            onTokenRefresh={setToken}
           />
         )}
         {activeTab === "admin" && (

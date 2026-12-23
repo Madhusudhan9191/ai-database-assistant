@@ -61,13 +61,17 @@ def ask_question(data: UserQuestion, request: Request, current_user: dict = Depe
         try:
             schema_hash = get_schema_hash()
         except Exception:
-            schema_hash = "unknown"
+            schema_hash = None
 
         # Question Hash
-        question_hash = hashlib.sha256(question.strip().lower().encode('utf-8')).hexdigest()
+        connection_scope = [active_connection.get(key) for key in
+                            ("db_type", "host", "port", "database", "username")]
+        cache_identity = json.dumps([current_user["id"], connection_scope,
+                                     question.strip()])
+        question_hash = hashlib.sha256(cache_identity.encode("utf-8")).hexdigest()
 
         # Cache check
-        cached = get_cached_query(question_hash, schema_hash)
+        cached = get_cached_query(question_hash, schema_hash) if schema_hash else None
         if cached:
             try:
                 # SQLite CURRENT_TIMESTAMP is UTC
@@ -82,11 +86,11 @@ def ask_question(data: UserQuestion, request: Request, current_user: dict = Depe
             except Exception as cache_err:
                 logger.warning(f"Error parsing cache created_at timestamp: {cache_err}")
 
-        # Cache miss: Generate SQL
-        sql = generate_sql(question)
+        # Cache miss: Generate SQL using Agentic Pipeline
+        from app.services.ai_service import generate_sql_agentic, clean_sql_query
+        sql, query_analysis = generate_sql_agentic(question)
 
         # Clean query
-        from app.services.ai_service import clean_sql_query
         sql = clean_sql_query(sql)
 
         # Security Check
@@ -189,6 +193,7 @@ def ask_question(data: UserQuestion, request: Request, current_user: dict = Depe
             "chart_type": chart_decision["chart_type"],
             "chart_data": chart_data,
             "explanation": explanation,
+            "query_analysis": query_analysis,
         }
 
         # Convert response_data to JSON-serializable types using FastAPI's encoder
@@ -196,7 +201,8 @@ def ask_question(data: UserQuestion, request: Request, current_user: dict = Depe
         serializable_data = jsonable_encoder(response_data)
 
         # Cache the success response
-        cache_query(question_hash, schema_hash, sql, json.dumps(serializable_data))
+        if schema_hash:
+            cache_query(question_hash, schema_hash, sql, json.dumps(serializable_data))
 
         return serializable_data
 

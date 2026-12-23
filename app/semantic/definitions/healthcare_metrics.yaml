@@ -1,0 +1,218 @@
+# =============================================================================
+# Healthcare Claims — Semantic Layer: Metric Definitions & Business Glossary
+# =============================================================================
+#
+# This file defines:
+#   1. Business metrics with SQL formulas, join paths, and alias conventions
+#   2. A glossary mapping natural language terms to metric names
+#
+# Design rules:
+#   - Every metric specifies its join_path and alias_map so formulas compose
+#     correctly with LLM-generated SQL that may use different aliases.
+#   - "revenue" = paid_amount (not billed_amount) — in healthcare, revenue is
+#     what's actually reimbursed, not what's charged.
+#   - Procedures attach ONLY via claim_line_items (no claims.procedure_id).
+#   - Join conditions are explicit — no implicit relationships.
+#
+# Usage:
+#   The semantic layer resolver loads this file, matches user terms via the
+#   glossary, and injects the resolved metric formula + join path into the
+#   LLM prompt context.
+# =============================================================================
+
+domain: healthcare_claims
+version: "1.0"
+schema_file: scripts/init_healthcare.sql
+
+metrics:
+  # ─── Revenue & Financials ─────────────────────────────────────────────────
+
+  - name: total_paid_amount
+    description: >
+      Total dollar value paid by insurers across all approved claims.
+      This is the actual revenue collected, not the billed amount.
+    formula: "SUM(pay.paid_amount)"
+    tables: [payments]
+    join_path: "claims c JOIN payments pay ON c.claim_id = pay.claim_id"
+    alias_map:
+      claims: c
+      payments: pay
+    aggregation: SUM
+    unit: USD
+
+  - name: total_billed_amount
+    description: >
+      Total amount billed by providers before adjudication.
+      Not the same as revenue — billed amounts are pre-negotiation.
+    formula: "SUM(c.billed_amount)"
+    tables: [claims]
+    join_path: null
+    alias_map:
+      claims: c
+    aggregation: SUM
+    unit: USD
+
+  - name: total_allowed_amount
+    description: >
+      Total amount the insurer agreed to cover (negotiated rate).
+      Typically between billed and paid amounts.
+    formula: "SUM(c.allowed_amount)"
+    tables: [claims]
+    join_path: null
+    alias_map:
+      claims: c
+    aggregation: SUM
+    unit: USD
+
+  - name: net_reimbursement
+    description: >
+      Total paid amount minus total adjustment amounts.
+      Represents the net cash received after all adjustments.
+    formula: "SUM(pay.paid_amount) - SUM(pay.adjustment_amount)"
+    tables: [payments]
+    join_path: "claims c JOIN payments pay ON c.claim_id = pay.claim_id"
+    alias_map:
+      claims: c
+      payments: pay
+    aggregation: SUM
+    unit: USD
+
+  - name: average_claim_value
+    description: Average billed amount per claim
+    formula: "AVG(c.billed_amount)"
+    tables: [claims]
+    join_path: null
+    alias_map:
+      claims: c
+    aggregation: AVG
+    unit: USD
+
+  # ─── Claims Performance ──────────────────────────────────────────────────
+
+  - name: denial_rate
+    description: >
+      Percentage of claims denied out of total claims submitted.
+      Denominator includes all claim statuses.
+    formula: >
+      CAST(COUNT(CASE WHEN c.status = 'denied' THEN 1 END) AS FLOAT)
+      / NULLIF(COUNT(*), 0) * 100
+    tables: [claims]
+    join_path: null
+    alias_map:
+      claims: c
+    aggregation: RATIO
+    unit: percent
+
+  - name: claim_approval_rate
+    description: >
+      Percentage of claims approved out of total submitted.
+    formula: >
+      CAST(COUNT(CASE WHEN c.status = 'approved' THEN 1 END) AS FLOAT)
+      / NULLIF(COUNT(*), 0) * 100
+    tables: [claims]
+    join_path: null
+    alias_map:
+      claims: c
+    aggregation: RATIO
+    unit: percent
+
+  - name: appeal_rate
+    description: >
+      Percentage of claims currently in appeal status.
+    formula: >
+      CAST(COUNT(CASE WHEN c.status = 'appealed' THEN 1 END) AS FLOAT)
+      / NULLIF(COUNT(*), 0) * 100
+    tables: [claims]
+    join_path: null
+    alias_map:
+      claims: c
+    aggregation: RATIO
+    unit: percent
+
+  # ─── Payment Timing ──────────────────────────────────────────────────────
+
+  - name: average_days_to_payment
+    description: >
+      Average calendar days between claim submission and payment receipt.
+      Only includes claims that have been paid (payment_date IS NOT NULL).
+    formula: "AVG(pay.payment_date - c.submission_date)"
+    tables: [claims, payments]
+    join_path: >
+      claims c
+      JOIN payments pay ON c.claim_id = pay.claim_id
+        AND pay.payment_date IS NOT NULL
+    alias_map:
+      claims: c
+      payments: pay
+    aggregation: AVG
+    unit: days
+
+  # ─── Volume ──────────────────────────────────────────────────────────────
+
+  - name: total_claims_count
+    description: Total number of claims submitted
+    formula: "COUNT(*)"
+    tables: [claims]
+    join_path: null
+    alias_map:
+      claims: c
+    aggregation: COUNT
+    unit: count
+
+  - name: total_patients_count
+    description: Total number of unique patients in the system
+    formula: "COUNT(DISTINCT pat.patient_id)"
+    tables: [patients]
+    join_path: null
+    alias_map:
+      patients: pat
+    aggregation: COUNT
+    unit: count
+
+# ─── Business Glossary ─────────────────────────────────────────────────────
+# Maps natural language terms stakeholders use → canonical metric names.
+# The resolver checks user questions against these terms.
+
+glossary:
+  - term: "revenue"
+    maps_to: total_paid_amount
+    note: "In healthcare, revenue = paid amount, not billed amount"
+
+  - term: "income"
+    maps_to: net_reimbursement
+    note: "Net after adjustments"
+
+  - term: "denial rate"
+    maps_to: denial_rate
+
+  - term: "denials"
+    maps_to: denial_rate
+
+  - term: "approval rate"
+    maps_to: claim_approval_rate
+
+  - term: "reimbursement"
+    maps_to: net_reimbursement
+
+  - term: "turnaround time"
+    maps_to: average_days_to_payment
+
+  - term: "days to pay"
+    maps_to: average_days_to_payment
+
+  - term: "payment speed"
+    maps_to: average_days_to_payment
+
+  - term: "slow to pay"
+    maps_to: average_days_to_payment
+    note: "Ambiguous — needs threshold clarification"
+
+  - term: "claim volume"
+    maps_to: total_claims_count
+
+  - term: "billed"
+    maps_to: total_billed_amount
+    note: "Distinct from revenue — billed is pre-adjudication"
+
+  - term: "allowed"
+    maps_to: total_allowed_amount

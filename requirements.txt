@@ -1,13 +1,50 @@
+# =============================================================================
+# AI Database Assistant — Python Dependencies
+# =============================================================================
+
+# ── Core Framework ──────────────────────────────────────────────────────────
 fastapi
 uvicorn
-psycopg2-binary
-pymysql
-oracledb
-groq
-python-dotenv
 pydantic
-python-multipart
 pydantic-settings
-pyjwt
-bcrypt
-openpyxl
+python-dotenv
+python-multipart
+
+# ── Database Drivers ────────────────────────────────────────────────────────
+psycopg2-binary            # PostgreSQL (Psycopg 2 — existing code)
+pymysql                    # MySQL
+oracledb                   # Oracle
+
+# ── LLM Providers ──────────────────────────────────────────────────────────
+groq                       # Primary: Groq Cloud (Llama 3.1 8B)
+openai                     # Optional: Azure OpenAI (embeddings, fallback)
+
+# ── Agent Framework ─────────────────────────────────────────────────────────
+langgraph                  # LangGraph state machine
+langgraph-checkpoint-postgres  # Postgres-backed checkpointer for interrupts
+psycopg[binary]            # Psycopg 3 — required by checkpoint-postgres
+psycopg-pool               # Async connection pool for checkpointer
+
+# ── MCP Server ──────────────────────────────────────────────────────────────
+mcp[cli]<2                 # Model Context Protocol SDK v1 (server.py uses @server.list_tools)
+httpx                      # MCP client HTTP transport + general HTTP
+
+# ── SQL & Governance ───────────────────────────────────────────────────────
+sqlglot                    # SQL AST parsing (table allowlist, CTE resolution)
+
+# ── Semantic Layer ──────────────────────────────────────────────────────────
+pyyaml                     # YAML parsing for metric definitions + config
+
+# ── Auth & Security ─────────────────────────────────────────────────────────
+pyjwt                      # JWT token encoding/decoding
+bcrypt                     # Password hashing
+cryptography               # Fernet encryption for stored DB passwords
+
+# ── Data & Analytics ────────────────────────────────────────────────────────
+defusedxml                 # Safe XML parsing for .xlsx import (XXE protection)
+numpy                      # Embedding similarity calculations
+openpyxl                   # Excel export (.xlsx)
+tabulate                   # Table formatting for reports
+
+# ── Eval Harness ────────────────────────────────────────────────────────────
+# No additional deps — uses psycopg2, yaml, and existing AI service

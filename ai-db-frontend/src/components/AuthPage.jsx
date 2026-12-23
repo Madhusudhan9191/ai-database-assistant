@@ -47,8 +47,9 @@ function AuthPage({ onLoginSuccess }) {
         throw new Error(data.detail || "Authentication failed.");
       }
 
-      // Store token
+      // Store tokens — access token in state, refresh token persisted for silent renewal
       localStorage.setItem("auth-token", data.access_token);
+      localStorage.setItem("auth-refresh-token", data.refresh_token || "");
       localStorage.setItem("auth-user", JSON.stringify(data.user));
 
       // Trigger success callback in App.jsx
